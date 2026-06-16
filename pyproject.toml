@@ -1,0 +1,72 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "icloud-linux"
+version = "0.1.0"
+description = "Read/write your iCloud Calendar and Reminders, and read your Notes, from Linux. No Mac, no EventKit, no AppleScript."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "Petr Chesnokov" }]
+keywords = [
+    "icloud",
+    "apple",
+    "reminders",
+    "calendar",
+    "notes",
+    "cloudkit",
+    "pyicloud",
+    "mcp",
+    "linux",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business :: Scheduling",
+    "Topic :: Utilities",
+]
+
+# Core runtime deps. pyicloud (timlaing fork) IS the canonical PyPI `pyicloud`
+# and is the package that carries CloudKit-backed Reminders + Notes support.
+# tzlocal resolves the system-local timezone; tomllib + zoneinfo are stdlib on
+# 3.11+ (hence requires-python >=3.11), so they are not listed here.
+dependencies = [
+    "pyicloud>=2.6.5,<3",
+    "tzlocal>=5.0",
+]
+
+[project.optional-dependencies]
+# MCP server. Install with: pip install "icloud-linux[mcp]"
+mcp = ["mcp[cli]>=1.2.0"]
+# Optional OS keyring storage for the app-specific password.
+keyring = ["keyring>=24"]
+# Linting/dev.
+dev = ["ruff>=0.5"]
+
+[project.scripts]
+icloud-linux = "icloud_linux.cli:main"
+icloud-linux-mcp = "icloud_linux.mcp_server:main"
+
+[project.urls]
+Homepage = "https://github.com/YOUR_GH_USERNAME/icloud-linux"
+Repository = "https://github.com/YOUR_GH_USERNAME/icloud-linux"
+Issues = "https://github.com/YOUR_GH_USERNAME/icloud-linux/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["icloud_linux"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

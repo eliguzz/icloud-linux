@@ -1,0 +1,46 @@
+# --- Secrets & session state (NEVER COMMIT) ---
+# Saved iCloud session/cookies (under XDG data dir, but ignore any local copy):
+.creds
+session/
+cookies/
+*.cookiejar
+*.session
+# The reminders all-lists cache:
+.cache_reminders.json
+reminders.json
+# Any local config that may hold an apple_id / secrets:
+config.toml
+config.local.toml
+*.local.toml
+.env
+.env.*
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.installed.cfg
+*.egg
+
+# --- Virtualenvs ---
+.venv/
+venv/
+env/
+.env/
+ENV/
+
+# --- Tooling caches ---
+.cache/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# --- Editor/OS ---
+.idea/
+.vscode/
+*.swp
+.DS_Store

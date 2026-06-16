@@ -1,0 +1,398 @@
+"""FastMCP server for icloud-linux: one MCP tool per core function.
+
+Exposes the public ``icloud_linux`` core facade (Calendar read/write,
+Reminders read/write via CloudKit, and read-only, config-gated Notes) over the
+Model Context Protocol on the **stdio** transport, for clients such as Claude
+Desktop, Cursor, and Cline.
+
+Design rules (mirrors the CLI 1:1, with auth excluded):
+
+* Tools map 1:1 to the core functions in :mod:`icloud_linux.client`. The
+  interactive auth flow (``login`` / ``status`` / ``logout``) is intentionally
+  NOT exposed: interactive 2FA cannot run over a stdio transport. When the
+  saved session is missing or expired the tools surface the error as JSON with
+  code ``needs_login`` instructing the owner to run ``icloud-linux login``.
+* Each tool returns a JSON **string** (``json.dumps(core_dict, default=str)``)
+  so datetimes-as-ISO and nested dicts pass through cleanly. On any
+  ``ICloudLinuxError`` the tool returns ``{"ok": false, "error": {...}}``
+  rather than raising, so the model always gets a structured result.
+* stdio rule: NOTHING is ever written to stdout except the JSON-RPC stream.
+  All diagnostics go to stderr via :mod:`logging`.
+* The ``mcp`` SDK is an OPTIONAL extra. The import is guarded so this module
+  still passes ``python3 -m py_compile`` (and importing the rest of the
+  package keeps working) when ``mcp`` is not installed; :func:`main` raises a
+  clear, actionable error in that case.
+
+Install the server extra with ``pip install "icloud-linux[mcp]"``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sys
+from typing import Any
+
+from .config import Config, load_config
+from .formatting import NeedsLoginError, to_error_dict
+
+# --------------------------------------------------------------------------- #
+# Optional MCP SDK import (guarded so py_compile / import never fails without it)
+# --------------------------------------------------------------------------- #
+
+try:  # the `mcp` package is an optional extra: icloud-linux[mcp]
+    from mcp.server.fastmcp import FastMCP
+
+    _MCP_IMPORT_ERROR: Exception | None = None
+except Exception as _exc:  # pragma: no cover - exercised only without the extra
+    FastMCP = None  # type: ignore[assignment]
+    _MCP_IMPORT_ERROR = _exc
+
+
+# Logging goes to STDERR only; stdout is reserved for the JSON-RPC stream.
+logging.basicConfig(
+    level=logging.INFO,
+    stream=sys.stderr,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger("icloud-linux-mcp")
+
+
+# --------------------------------------------------------------------------- #
+# Session handling — lazy, non-interactive, re-checked per call
+# --------------------------------------------------------------------------- #
+
+
+def _get_session() -> Any:
+    """Connect non-interactively from the saved session.
+
+    Raises :class:`NeedsLoginError` (code ``needs_login``) when the session is
+    missing or expired; tools translate that into a JSON error telling the
+    owner to run ``icloud-linux login`` (interactive 2FA cannot run over stdio).
+    """
+    from . import client as _client
+
+    cfg: Config = load_config()
+    return _client.connect(cfg)
+
+
+def _emit(payload: Any) -> str:
+    """Serialize a core result to a JSON string for the MCP client."""
+    return json.dumps(payload, ensure_ascii=False, default=str)
+
+
+def _run(fn: Any, /, **kwargs: Any) -> str:
+    """Connect, invoke a core function, and serialize the result/error.
+
+    Any :class:`ICloudLinuxError` (auth/needs-login, not-found, validation,
+    notes-gating, ...) is returned as a structured JSON error instead of being
+    raised, so the model always receives parseable output.
+    """
+    from .formatting import ICloudLinuxError
+
+    try:
+        session = _get_session()
+        result = fn(session, **kwargs)
+        return _emit(result)
+    except ICloudLinuxError as exc:
+        return _emit(to_error_dict(exc))
+    except Exception as exc:  # unexpected failures -> generic JSON error
+        logger.exception("tool failed: %s", getattr(fn, "__name__", fn))
+        return _emit(to_error_dict(exc))
+
+
+# --------------------------------------------------------------------------- #
+# FastMCP server + tool definitions (1:1 with the core facade)
+# --------------------------------------------------------------------------- #
+
+# Guard server construction too, so module import is side-effect-free and safe
+# without the optional `mcp` extra installed.
+if FastMCP is not None:
+    mcp = FastMCP("icloud-linux")
+
+    # ----------------------------- Calendar (R) ---------------------------- #
+
+    @mcp.tool()
+    def list_calendars() -> str:
+        """List the user's iCloud calendars (read-only).
+
+        Returns a JSON array ``[{"title": str, "guid": str}]``. Use the
+        ``title`` of a calendar as the ``calendar`` argument to ``add_event``.
+        """
+        from . import client as _client
+
+        return _run(_client.list_calendars)
+
+    @mcp.tool()
+    def get_agenda(range: str = "today") -> str:
+        """Combined view of events and due reminders for a named range (read-only).
+
+        Args:
+            range: One of ``today`` (default), ``tomorrow``, ``week``, ``month``.
+
+        Returns JSON ``{"range", "now", "events_count", "events",
+        "tasks_due_count", "tasks_due" (each with an ``overdue`` boolean,
+        suppressed for all-day tasks), "tasks_from_cache"}``. Times are
+        ISO-8601 strings in the configured timezone. This is the fast way to
+        see upcoming reminders (the all-lists reminders scan is slow).
+        """
+        from . import client as _client
+
+        return _run(_client.get_agenda, range_name=range)
+
+    @mcp.tool()
+    def list_events(
+        date_from: str | None = None,
+        date_to: str | None = None,
+        range: str | None = None,
+    ) -> str:
+        """List calendar events in a window or a named range (read-only).
+
+        Args:
+            date_from: ISO-8601 start of the half-open ``[from, to)`` window.
+            date_to: ISO-8601 end of the window. Defaults to ``date_from`` +7d.
+            range: A named range (``today``/``tomorrow``/``week``/``month``)
+                that, when given, overrides ``date_from``/``date_to``.
+
+        Returns JSON ``{"range", "now", "count", "events": [Event]}`` where each
+        Event is ``{"guid", "title", "start", "end", "all_day", "location",
+        "calendar"}`` with ISO-8601 datetimes in the configured timezone.
+        """
+        from . import client as _client
+
+        return _run(
+            _client.list_events, frm=date_from, to=date_to, range_name=range
+        )
+
+    # ----------------------------- Calendar (W) ---------------------------- #
+
+    @mcp.tool()
+    def add_event(
+        calendar: str,
+        title: str,
+        start: str,
+        end: str | None = None,
+        location: str | None = None,
+    ) -> str:
+        """Create a calendar event (writes via CloudKit).
+
+        Args:
+            calendar: Target calendar title (must match an existing calendar;
+                see ``list_calendars``). Not found -> error code ``not_found``.
+            title: Event title.
+            start: ISO-8601 start datetime, e.g. ``2026-06-17T09:00:00``. A
+                naive value is interpreted in the configured timezone.
+            end: Optional ISO-8601 end datetime. Defaults to ``start`` + 1 hour.
+            location: Optional location string.
+
+        Returns JSON ``{"ok": true, "created": Event}``.
+        """
+        from . import client as _client
+
+        return _run(
+            _client.add_event,
+            calendar=calendar,
+            title=title,
+            start=start,
+            end=end,
+            location=location,
+        )
+
+    @mcp.tool()
+    def delete_event(guid: str, range: str | None = None) -> str:
+        """Delete a calendar event by GUID (writes via CloudKit).
+
+        The event is located within a date window so its etag can be recovered;
+        the default window is now-7d..now+60d. Provide ``range`` to widen/shift
+        the lookup if the event falls outside the default window.
+
+        Args:
+            guid: The event GUID (from ``list_events``/``get_agenda``).
+            range: Optional named range (``today``/``tomorrow``/``week``/
+                ``month``) constraining the lookup window.
+
+        Returns JSON ``{"ok": true, "deleted": Event}``. Not located ->
+        error code ``not_found``.
+        """
+        from . import client as _client
+
+        return _run(_client.delete_event, guid=guid, range_name=range)
+
+    # ----------------------------- Reminders (R) --------------------------- #
+
+    @mcp.tool()
+    def list_reminder_lists() -> str:
+        """List the user's reminder lists (read-only).
+
+        Returns a JSON array ``[{"title": str, "id": str}]``. Use a list
+        ``title`` as the ``list_name`` argument to ``get_reminders`` /
+        ``add_reminder``.
+        """
+        from . import client as _client
+
+        return _run(_client.list_reminder_lists)
+
+    @mcp.tool()
+    def get_reminders(
+        list_name: str | None = None,
+        status: str = "incomplete",
+        limit: int | None = None,
+        refresh: bool = False,
+    ) -> str:
+        """Fetch reminders, optionally filtered to one list (read-only).
+
+        Args:
+            list_name: Reminder list title; ``None`` scans ALL lists (slow ~80s
+                — prefer ``get_agenda`` for upcoming items). Unknown list ->
+                error code ``not_found``.
+            status: ``incomplete`` (default), ``completed``, or ``all``.
+            limit: Optional maximum number of reminders to return.
+            refresh: When scanning all lists, bypass the disk cache (TTL 1800s,
+                ``incomplete`` scope only) and re-scan.
+
+        Returns JSON ``{"list", "scope", "count", "cached", "reminders":
+        [Reminder]}`` where each Reminder is ``{"id", "title", "notes",
+        "completed", "due_iso", "due_local", "due_time", "all_day", "priority",
+        "list"}``.
+        """
+        from . import client as _client
+
+        return _run(
+            _client.get_reminders,
+            list_name=list_name,
+            status=status,
+            limit=limit,
+            refresh=refresh,
+        )
+
+    # ----------------------------- Reminders (W) --------------------------- #
+
+    @mcp.tool()
+    def add_reminder(
+        title: str,
+        list_name: str,
+        due: str | None = None,
+        notes: str | None = None,
+        priority: int = 0,
+    ) -> str:
+        """Create a reminder (writes via CloudKit).
+
+        Args:
+            title: The reminder text.
+            list_name: Target reminder list title (see ``list_reminder_lists``).
+                Unknown list -> error code ``not_found``.
+            due: Optional ISO-8601 due datetime, e.g. ``2026-06-17T09:00:00``.
+                Pass a tz-aware/explicit time when the hour matters: a
+                naive/midnight value is treated as an all-day due date.
+            notes: Optional note/description body.
+            priority: One of ``0`` (none), ``1`` (low), ``5`` (medium),
+                ``9`` (high).
+
+        Returns JSON ``{"ok": true, "created": Reminder}``.
+        """
+        from . import client as _client
+
+        return _run(
+            _client.add_reminder,
+            list_name=list_name,
+            title=title,
+            due=due,
+            notes=notes,
+            priority=priority,
+        )
+
+    @mcp.tool()
+    def complete_reminder(reminder_id: str) -> str:
+        """Mark a reminder as completed (writes via CloudKit).
+
+        Args:
+            reminder_id: The reminder ``id`` (from ``get_reminders`` /
+                ``get_agenda``). Unknown id -> error code ``not_found``.
+
+        Returns JSON ``{"ok": true, "completed": {"id", "title"}}``.
+        """
+        from . import client as _client
+
+        return _run(_client.complete_reminder, reminder_id=reminder_id)
+
+    @mcp.tool()
+    def delete_reminder(reminder_id: str) -> str:
+        """Delete a reminder (writes via CloudKit).
+
+        Args:
+            reminder_id: The reminder ``id`` (from ``get_reminders`` /
+                ``get_agenda``). Unknown id -> error code ``not_found``.
+
+        Returns JSON ``{"ok": true, "deleted": {"id", "title"}}``.
+        """
+        from . import client as _client
+
+        return _run(_client.delete_reminder, reminder_id=reminder_id)
+
+    # ------------------------------- Notes (R, gated) ---------------------- #
+
+    @mcp.tool()
+    def notes_list(folder: str | None = None, limit: int = 50) -> str:
+        """List Apple Notes summaries (READ-ONLY, gated by config).
+
+        Gating: Notes access is disabled by default and uses a deny-by-default
+        folder allowlist. If Notes are disabled the result is error code
+        ``notes_disabled``; a folder outside the allowlist yields
+        ``notes_folder_forbidden``. Only folders the owner explicitly allowed
+        are ever returned. Enabling Notes can expose secrets stored in notes.
+
+        Args:
+            folder: Optional folder name to restrict to (must be allowed).
+            limit: Maximum number of note summaries to return (default 50).
+
+        Returns JSON ``{"enabled": true, "count", "notes": [{"id", "title",
+        "snippet", "folder", "modified", "locked"}]}``.
+        """
+        from . import client as _client
+
+        return _run(_client.notes_list, folder=folder, limit=limit)
+
+    @mcp.tool()
+    def notes_get(note_id: str) -> str:
+        """Read a single note's text (READ-ONLY, gated by config).
+
+        Gating: same deny-by-default rules as ``notes_list`` (errors
+        ``notes_disabled`` / ``notes_folder_forbidden``). Locked notes return
+        ``{"text": null, "locked": true}`` rather than raising.
+
+        Args:
+            note_id: The note ``id`` (from ``notes_list``). Unknown id ->
+                error code ``not_found``.
+
+        Returns JSON ``{"id", "title", "folder", "text", "locked"}``.
+        """
+        from . import client as _client
+
+        return _run(_client.notes_get, note_id=note_id)
+
+else:  # pragma: no cover - only when the optional `mcp` extra is missing
+    mcp = None
+
+
+# --------------------------------------------------------------------------- #
+# Entry point
+# --------------------------------------------------------------------------- #
+
+
+def main() -> None:
+    """Run the MCP server over stdio (``icloud-linux-mcp`` console script).
+
+    Requires the optional ``mcp`` extra: ``pip install "icloud-linux[mcp]"``.
+    """
+    if FastMCP is None or mcp is None:
+        raise SystemExit(
+            "The MCP server requires the optional 'mcp' dependency. "
+            "Install it with: pip install \"icloud-linux[mcp]\" "
+            f"(import error: {_MCP_IMPORT_ERROR})"
+        )
+    logger.info("starting icloud-linux MCP server (stdio)")
+    mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()
