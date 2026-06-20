@@ -1,12 +1,11 @@
 # icloud-linux
 
-[![CI](https://github.com/YOUR_GH_USERNAME/icloud-linux/actions/workflows/ci.yml/badge.svg)](https://github.com/YOUR_GH_USERNAME/icloud-linux/actions/workflows/ci.yml)
+[![CI](https://github.com/chesnokpeter/icloud-linux/actions/workflows/ci.yml/badge.svg)](https://github.com/chesnokpeter/icloud-linux/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-> Replace `YOUR_GH_USERNAME` in the badge and clone URLs below with your GitHub username.
-
 **Read and write your iCloud Calendar and Reminders, and read your Notes, from
-Linux.** No Mac. No EventKit. No AppleScript. No iPhone-in-the-loop bridge.
+Linux.** No Mac required, and no EventKit, AppleScript, or iPhone-in-the-loop
+bridge.
 
 `icloud-linux` talks to iCloud / CloudKit directly over the network via
 [`pyicloud`](https://github.com/timlaing/pyicloud), and ships three ways to use
@@ -16,7 +15,7 @@ Cline. There is also a pointer for wiring it up as an agent skill.
 
 Most "Apple Calendar/Reminders for agents" tools are macOS-only (they shell out
 to EventKit or AppleScript). The Linux-capable ones either cover calendar only
-(CalDAV can't reach Reminders — see below), write Reminders through an
+(CalDAV can't reach Reminders, see below), write Reminders through an
 email -> iPhone-Shortcut relay, run through a hosted third-party proxy, or ship
 as a bare CLI with no agent surface. `icloud-linux` runs on a headless Linux
 box, covers Calendar + Reminders + Notes through pyicloud (local, no relay), and
@@ -42,19 +41,19 @@ exposes all three of a CLI, an MCP server, and an agent skill.
 | **ical-guy / ical** | no (Mac) | R / W | R / W | no | EventKit (Swift/Go) | no | yes | no |
 
 The closest tools each miss part of this. **`icloud-cli-tools`** covers the same
-data on Linux via pyicloud but ships CLI-only — no MCP, no agent skill.
+data on Linux via pyicloud but ships CLI-only, with no MCP or agent skill.
 **Pear** offers an MCP server and an agent skill, but runs through a *hosted*
 CalDAV/IMAP relay (not local, not pyicloud) and skips Notes. The many CalDAV
 calendar tools can't touch Reminders at all. What `icloud-linux` uniquely
 combines: *local & pyicloud-based* × *Reminders read/write* × *Calendar +
-Notes* × *all three surfaces — CLI, MCP, and an OpenClaw/Agent-Skills skill* —
+Notes* × all three surfaces (CLI, MCP, and an OpenClaw/Agent-Skills skill),
 with no hosted relay and no iPhone-Shortcut in the loop.
 
-> **Why pyicloud and not CalDAV?** Apple does *not* expose the Reminders app over
+> **Why pyicloud and not CalDAV?** Apple doesn't expose the Reminders app over
 > CalDAV (iCloud serves no VTODO collections), which is why nearly every
 > CalDAV-based iCloud tool is calendar-only. Reading and writing Reminders from
-> Linux requires iCloud's private API — exactly what pyicloud, and therefore
-> `icloud-linux`, uses.
+> Linux requires iCloud's private API, which is exactly what pyicloud, and
+> therefore `icloud-linux`, uses.
 
 ---
 
@@ -71,12 +70,12 @@ with no hosted relay and no iPhone-Shortcut in the loop.
 - **Agenda** — a combined view of a range's events plus the reminders due in
   that range, with overdue suppression for all-day tasks.
 - **Notes (read-only, opt-in)** — list note summaries and read note text,
-  gated behind a config flag and a **deny-by-default folder allowlist**.
+  gated behind a config flag and a folder allowlist that denies by default.
 - **Timezone-aware** — interprets and emits local times using your configured
   IANA timezone, or the system-local zone (via `tzlocal`) by default. Output is
   ISO-8601 throughout.
 - **Safe by construction** — importing the package performs no network or
-  credential access; the password is never written to disk.
+  credential access, and the password is never written to disk.
 
 ---
 
@@ -86,7 +85,7 @@ Requires **Python >= 3.11** (uses stdlib `tomllib` and `zoneinfo`).
 
 ```bash
 # Clone
-git clone https://github.com/YOUR_GH_USERNAME/icloud-linux.git
+git clone https://github.com/chesnokpeter/icloud-linux.git
 cd icloud-linux
 
 # Install the CLI + library
@@ -124,7 +123,7 @@ pip install "pyicloud @ git+https://github.com/timlaing/pyicloud.git@v2.6.5"
 
 ```bash
 # 1) Log in (prompts for Apple ID if not configured, password, and 2FA code).
-#    The session/trust token is cached; the password is NOT stored on disk.
+#    The session/trust token is cached; the password isn't stored on disk.
 icloud-linux login
 
 # 2) See today's agenda (events + reminders due today).
@@ -140,15 +139,15 @@ icloud-linux add-reminder --list Personal --title "Call the dentist" --due 2026-
 
 On first login you will be prompted for a 2FA code delivered to your trusted
 Apple devices. The session is trusted afterwards, so subsequent commands run
-non-interactively until the session expires (about two months — see
+non-interactively until the session expires (about two months; see
 [Security](#security)).
 
 ---
 
 ## CLI reference
 
-Every command prints JSON to stdout (no `--format` flag — output is always
-JSON). Global options precede the subcommand:
+Every command prints JSON to stdout (there's no `--format` flag, output is
+always JSON). Global options precede the subcommand:
 
 | Global option | Description |
 |---|---|
@@ -216,7 +215,7 @@ value is interpreted in the configured timezone.
 ## Library API
 
 The package is also a small, JSON-friendly library. Every facade function takes
-a `Session` first and returns plain dicts/lists (ISO strings, never raw
+a `Session` first and returns plain dicts/lists (ISO strings rather than raw
 datetimes), raising `ICloudLinuxError` subclasses instead of printing.
 
 ```python
@@ -264,8 +263,8 @@ official `mcp` SDK (FastMCP). Install the extra first:
 pip install ".[mcp]"
 ```
 
-The server speaks JSON-RPC over **stdio** and never writes to stdout (logging
-goes to stderr), per the MCP stdio contract.
+The server speaks JSON-RPC over **stdio** and keeps stdout clean (logging goes
+to stderr), per the MCP stdio contract.
 
 ### Claude Desktop / Cursor / Cline config
 
@@ -312,7 +311,7 @@ the absolute path from `which uv`.
 
 This repo ships a ready-to-use `/icloud` agent skill at
 [`skills/icloud/SKILL.md`](skills/icloud/SKILL.md). It drives the CLI (the same
-pattern as the macOS-only `calctl` skill, ported to Linux), resolves
+pattern as the macOS-only `calctl` skill, ported to Linux). The skill resolves
 list/calendar names against the live lists, treats Notes as read-only, confirms
 before deletes, and never touches login/credentials itself.
 
@@ -346,33 +345,33 @@ timezone = ""          # empty = system-local (via tzlocal)
 keyring  = false       # read app-specific password from the OS keyring
 
 [notes]
-enabled = false        # Notes are read-only and OFF by default
-allowed_folders = []   # deny-by-default; empty = nothing is readable
+enabled = false        # Notes are read-only and off by default
+allowed_folders = []   # deny by default; empty means nothing is readable
 ```
 
 - **Session/cache locations.** The session/cookie files live under
   `$XDG_DATA_HOME/icloud-linux/session` (or
   `~/.local/share/icloud-linux/session`). The reminders cache lives under
   `$XDG_CACHE_HOME/icloud-linux/reminders.json`.
-- The password is **never** written to the config file or anywhere on disk.
+- The password is never written to the config file or anywhere on disk.
 
 ---
 
 ## Security
 
-- **Notes read access is opt-in and can leak secrets.** People store passwords,
-  recovery keys, and tokens in Notes. Notes are **disabled by default**, and the
-  folder allowlist is **deny-by-default**: an empty `allowed_folders` exposes
+- **Notes read access is opt-in and can leak secrets.** People keep things like
+  passwords and recovery keys in Notes. Notes are disabled by default, and the
+  folder allowlist denies by default: an empty `allowed_folders` exposes
   nothing even when `enabled = true`. Enable specific folders only, and only if
   you accept the risk. There is no Notes write path.
-- **Never commit your session or credentials.** The `.gitignore` excludes the
+- **Don't commit your session or credentials.** The `.gitignore` excludes the
   session/cookie directory, `*.cookiejar`, `*.session`, `.creds`, the reminders
-  cache, `.env`, and any local `config.toml`. Do not override these.
-- **The password is never persisted.** It is supplied via getpass at login or
-  read from the OS keyring if you opt in; it is not stored in config or session
+  cache, `.env`, and any local `config.toml`. Don't override these.
+- **The password is never persisted.** It's supplied via getpass at login or
+  read from the OS keyring if you opt in; it isn't stored in config or session
   files. Use an Apple app-specific password, not your main password.
 - **Sessions expire.** A trusted session lasts roughly two months. When it
-  expires, commands raise a "needs login" error — just run `icloud-linux login`
+  expires, commands raise a "needs login" error, so just run `icloud-linux login`
   again to re-establish trust.
 - **Importing the package is side-effect-free.** No network calls and no
   credential reads happen at import time.

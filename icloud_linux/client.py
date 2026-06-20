@@ -1,12 +1,12 @@
-"""Session + authentication + the public core facade.
+"""Session, authentication, and the public core facade.
 
-``Session`` binds a ``PyiCloudService`` to a resolved ``ZoneInfo`` and a
-``Config``. The core facade functions all take a ``Session`` first and return
-JSON-serializable dicts/lists (ISO strings, never datetimes), raising
-``ICloudLinuxError`` subclasses rather than printing.
+A `Session` binds a `PyiCloudService` to a resolved `ZoneInfo` and a `Config`.
+The facade functions all take a `Session` first and return JSON-serializable
+dicts/lists (ISO strings, not datetimes), raising `ICloudLinuxError`
+subclasses rather than printing.
 
-Credentials: password is sourced via arg / OS keyring / getpass and is NEVER
-written to disk. This replaces the deprecated plaintext ``.creds`` design.
+The password comes from an argument, the OS keyring, or getpass, and is never
+written to disk.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from .reminders import Cache
 
 
 class Session:
-    """An authenticated iCloud session: ``api`` + ``tz`` + ``config``."""
+    """An authenticated iCloud session, holding `api`, `tz`, and `config`."""
 
     def __init__(self, api: Any, tz: ZoneInfo, config: Config) -> None:
         self.api = api
@@ -157,7 +157,7 @@ def logout(config: Config, *, all_sessions: bool = False) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- #
-# Core facade — Calendar
+# Core facade: Calendar
 # --------------------------------------------------------------------------- #
 
 
@@ -170,7 +170,7 @@ def _resolve_dt(value: Any, tz: ZoneInfo) -> _dt.datetime | None:
 
 
 def list_calendars(session: Session) -> list[dict[str, Any]]:
-    """List calendars as ``[{"title", "guid"}]``."""
+    """List calendars as `[{"title", "guid"}]`."""
     return _calendar.list_calendars(session.api)
 
 
@@ -181,7 +181,7 @@ def list_events(
     to: str | _dt.datetime | None = None,
     range_name: str | None = None,
 ) -> dict[str, Any]:
-    """List events in a named range or an explicit ``[frm, to)`` window."""
+    """List events in a named range or an explicit `[frm, to)` window."""
     from .formatting import fmt_iso, named_range, now_local
 
     tz = session.tz
@@ -200,7 +200,7 @@ def list_events(
 
 
 def get_agenda(session: Session, *, range_name: str = "today") -> dict[str, Any]:
-    """Combined events + due tasks for a named range."""
+    """Combined events and due tasks for a named range."""
     return _reminders.get_agenda(
         session.api, range_name=range_name, tz=session.tz, cache=session.cache
     )
@@ -251,12 +251,12 @@ def delete_event(
 
 
 # --------------------------------------------------------------------------- #
-# Core facade — Reminders
+# Core facade: Reminders
 # --------------------------------------------------------------------------- #
 
 
 def list_reminder_lists(session: Session) -> list[dict[str, Any]]:
-    """List reminder lists as ``[{"title", "id"}]``."""
+    """List reminder lists as `[{"title", "id"}]`."""
     return _reminders.list_reminder_lists(session.api)
 
 
@@ -317,7 +317,7 @@ def delete_reminder(session: Session, *, reminder_id: str) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- #
-# Core facade — Notes (gated, read-only)
+# Core facade: Notes (gated, read-only)
 # --------------------------------------------------------------------------- #
 
 

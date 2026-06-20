@@ -1,9 +1,9 @@
-"""Pure helpers: error taxonomy, configurable-timezone datetime utilities, and
-JSON serialization for calendar events and reminders.
+"""Pure helpers: error taxonomy, timezone datetime utilities, and JSON
+serialization for calendar events and reminders.
 
-No network, no hardcoded timezone: all anchoring uses a configurable
-``ZoneInfo`` (system-local by default), all-day reminders are reported via a
-boolean ``all_day`` flag, and every datetime is emitted as ISO-8601.
+Nothing here touches the network. Timezone isn't hardcoded; anchoring uses a
+configurable `ZoneInfo` (system-local by default). All-day reminders carry a
+boolean `all_day` flag, and datetimes are emitted as ISO-8601.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 
 class ICloudLinuxError(Exception):
-    """Base error with a stable ``code`` for JSON output."""
+    """Base error with a stable `code` for JSON output."""
 
     code: str = "error"
 
@@ -32,7 +32,7 @@ class AuthError(ICloudLinuxError):
 
 
 class NeedsLoginError(ICloudLinuxError):
-    """Raised when a saved session is missing/expired (run ``icloud-linux login``)."""
+    """Raised when a saved session is missing or expired (run `icloud-linux login`)."""
 
     code = "needs_login"
 
@@ -62,7 +62,7 @@ class ValidationError(ICloudLinuxError):
 
 
 def to_error_dict(exc: Exception) -> dict[str, Any]:
-    """Map any exception to ``{"ok": False, "error": {"code", "message"}}``."""
+    """Map any exception to `{"ok": False, "error": {"code", "message"}}`."""
     code = getattr(exc, "code", "error")
     return {"ok": False, "error": {"code": code, "message": str(exc)}}
 
@@ -73,7 +73,7 @@ def to_error_dict(exc: Exception) -> dict[str, Any]:
 
 
 def now_local(tz: ZoneInfo) -> _dt.datetime:
-    """Return the current time as an aware datetime in ``tz``."""
+    """Return the current time as an aware datetime in `tz`."""
     return _dt.datetime.now(tz)
 
 
@@ -82,7 +82,7 @@ def _midnight(tz: ZoneInfo) -> _dt.datetime:
 
 
 def named_range(name: str, tz: ZoneInfo) -> tuple[_dt.datetime, _dt.datetime]:
-    """Half-open ``[start, end)`` aware range for today/tomorrow/week/month."""
+    """Half-open `[start, end)` aware range for today/tomorrow/week/month."""
     t0 = _midnight(tz)
     td = _dt.timedelta
     table = {
@@ -95,12 +95,12 @@ def named_range(name: str, tz: ZoneInfo) -> tuple[_dt.datetime, _dt.datetime]:
 
 
 def today_range(tz: ZoneInfo) -> tuple[_dt.datetime, _dt.datetime]:
-    """Convenience: the half-open range for the current day."""
+    """Half-open range for the current day."""
     return named_range("today", tz)
 
 
 def parse_dt(s: str, tz: ZoneInfo) -> _dt.datetime:
-    """Parse an ISO-8601 string; attach ``tz`` if naive, else keep its offset."""
+    """Parse an ISO-8601 string; attach `tz` if naive, else keep its offset."""
     dt = _dt.datetime.fromisoformat(str(s))
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=tz)
@@ -108,15 +108,15 @@ def parse_dt(s: str, tz: ZoneInfo) -> _dt.datetime:
 
 
 def fmt_iso(dt: _dt.datetime | None) -> str | None:
-    """ISO-8601 string for an aware datetime, or ``None``."""
+    """ISO-8601 string for an aware datetime, or None."""
     return dt.isoformat() if dt else None
 
 
 def dt_from_apple_array(v: Any, tz: ZoneInfo) -> _dt.datetime | None:
-    """Parse pyicloud's date array ``[unix?, y, m, d, H, M, ...]``.
+    """Parse pyicloud's date array `[unix?, y, m, d, H, M, ...]`.
 
     Reads indices 1..5 (year, month, day, hour, minute); index 0 is ignored.
-    Requires ``len(v) >= 6``. Returns an aware datetime in ``tz``.
+    Requires `len(v) >= 6`. Returns an aware datetime in `tz`.
     """
     if isinstance(v, list) and len(v) >= 6:
         try:
@@ -127,7 +127,7 @@ def dt_from_apple_array(v: Any, tz: ZoneInfo) -> _dt.datetime | None:
 
 
 def _to_local(raw: str | None, tz: ZoneInfo) -> _dt.datetime | None:
-    """Tolerant parse of a stored ISO timestamp converted into ``tz``."""
+    """Tolerant parse of a stored ISO timestamp converted into `tz`."""
     if not raw:
         return None
     try:
@@ -148,9 +148,9 @@ def _to_local(raw: str | None, tz: ZoneInfo) -> _dt.datetime | None:
 def reminder_due(raw: str | None, tz: ZoneInfo) -> dict[str, Any]:
     """Resolve a reminder's raw due timestamp.
 
-    Returns ``{"due_iso", "due_local", "all_day"}``. ``all_day`` is detected
-    from the RAW (pre-conversion) value at UTC-midnight (hour==0 and minute==0)
-    and exposed as a boolean flag.
+    Returns `{"due_iso", "due_local", "all_day"}`. The `all_day` flag is
+    detected from the raw (pre-conversion) value at UTC-midnight (hour==0 and
+    minute==0).
     """
     if not raw:
         return {"due_iso": None, "due_local": None, "all_day": False}
@@ -168,7 +168,7 @@ def reminder_due(raw: str | None, tz: ZoneInfo) -> dict[str, Any]:
 def is_overdue(
     due_dt: _dt.datetime | None, now: _dt.datetime, all_day: bool
 ) -> bool:
-    """True when a timed task is past due. Always False for all-day tasks."""
+    """True when a timed task is past due (all-day tasks are never overdue)."""
     if all_day or due_dt is None:
         return False
     return due_dt < now

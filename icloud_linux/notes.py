@@ -1,9 +1,9 @@
 """Read-only, gated Notes access.
 
-SECURITY: enabling Notes can expose secrets stored in notes (passwords, keys).
-Notes are DISABLED by default and the folder allowlist is DENY-BY-DEFAULT: an
-empty ``allowed_folders`` exposes nothing even when ``notes_enabled`` is true.
-This module contains NO write method.
+Security note: enabling Notes can expose secrets stored in notes, such as
+passwords or recovery keys. Notes are disabled by default and the folder
+allowlist denies by default, so an empty `allowed_folders` exposes nothing
+even when `notes_enabled` is true. There's no write method here.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ def _guard(config: Config) -> None:
 
 
 def _check_folder(config: Config, folder_name: str | None) -> None:
-    """Deny-by-default: empty allowlist allows nothing; folder must be listed."""
+    """Folder must be in the allowlist; an empty allowlist allows nothing."""
     allowed = config.notes_allowed_folders
     if not allowed or folder_name not in allowed:
         raise NotesFolderNotAllowedError(

@@ -5,17 +5,17 @@
 #   (falls back to ~/.config/icloud-linux/config.toml)
 # Override with the ICLOUD_LINUX_CONFIG environment variable.
 #
-# SECURITY: this file never stores your password. The Apple app-specific
+# Security note: this file never stores your password. The Apple app-specific
 # password is supplied interactively at login (getpass) or, if `keyring = true`,
-# read from your OS keyring. Do NOT commit a real config holding your apple_id;
+# read from your OS keyring. Don't commit a real config holding your apple_id;
 # config.toml is git-ignored by default.
 
-# Your iCloud account email. Optional here — `icloud-linux login` will prompt
+# Your iCloud account email. Optional here; `icloud-linux login` will prompt
 # if it is unset.
 apple_id = "you@example.com"
 
-# IANA timezone name used to interpret/emit local times. Leave empty ("") or
-# omit to use the system-local timezone (resolved via tzlocal).
+# IANA timezone name used to interpret/emit local times. Leave it empty ("") or
+# omit it to use the system-local timezone (resolved via tzlocal).
 timezone = ""
 
 # Where the iCloud session/cookie files are persisted. Optional. Defaults to:
@@ -28,15 +28,15 @@ timezone = ""
 keyring = false
 
 [notes]
-# Notes access is READ-ONLY and DISABLED by default.
+# Notes access is read-only and off by default.
 #
-# SECURITY: enabling Notes can expose secrets you keep in notes (passwords,
-# recovery keys, tokens). Enable only if you accept that risk.
+# Security note: enabling Notes can expose secrets you keep in notes, such as
+# passwords or recovery keys. Only enable it if you accept that risk.
 enabled = false
 
-# DENY-BY-DEFAULT allowlist of folder names that may be read. An empty list
-# exposes NOTHING even when enabled = true. Only folders listed here are
-# readable; everything else is refused.
+# Allowlist of folder names that may be read; everything is denied unless listed.
+# An empty list exposes nothing even when enabled = true. Only folders named
+# here are readable, and anything else is refused.
 allowed_folders = []
 # Example:
 # allowed_folders = ["Shared", "Shopping"]

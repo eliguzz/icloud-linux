@@ -1,9 +1,9 @@
 name: CI
 
-# Lint + a no-network import / byte-compile smoke check.
-# This workflow uses NO secrets and never touches a real Apple ID: it only
-# verifies the package lints and that every module byte-compiles and imports
-# without performing network or credential access at import time.
+# Lint plus a no-network import / byte-compile smoke check.
+# This workflow doesn't use any secrets and never touches a real Apple ID. It
+# just checks that the package lints and that every module byte-compiles and
+# imports without doing any network or credential access at import time.
 
 on:
   push:
@@ -34,7 +34,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           # Install the package with its dev (ruff) and mcp extras so imports
-          # resolve. Network deps (pyicloud) are installed but never invoked.
+          # resolve. Network deps like pyicloud get installed but aren't invoked.
           pip install -e ".[dev,mcp]"
 
       - name: Lint (ruff)

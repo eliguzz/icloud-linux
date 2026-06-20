@@ -1,19 +1,18 @@
-# Setting up the `icloud` skill in OpenClaw
+# Setting up the icloud skill in OpenClaw
 
-This walks an owner through installing `icloud-linux`, logging in to iCloud
-with 2FA, and registering the `icloud` agent skill in an OpenClaw workspace.
+How to install `icloud-linux`, log in to iCloud with 2FA, and register the
+`icloud` skill in an OpenClaw workspace.
 
-The login step is **interactive and must be done by you, the account owner** —
-it needs your Apple password and a one-time 2FA code. The agent never logs in;
-it only drives the already-authenticated CLI.
+Login is interactive and you have to do it yourself, since it needs your Apple
+password and a 2FA code. The agent never logs in; it just drives the CLI once
+it's authenticated.
 
 ## Prerequisites
 
-- Linux host with **Python ≥ 3.11** (the CLI uses stdlib `tomllib` and `zoneinfo`).
-- An Apple ID with **modern two-factor authentication (2FA)** enabled. Legacy
-  two-step (2SA) accounts are not supported — the CLI will tell you to upgrade
-  in your Apple ID settings.
-- A trusted Apple device (phone/iPad/Mac) that can display the 6-digit 2FA code.
+- A Linux host with Python 3.11 or newer (the CLI uses stdlib `tomllib` and `zoneinfo`).
+- An Apple ID with two-factor auth (2FA). Old two-step (2SA) accounts won't
+  work; the CLI will tell you to upgrade in your Apple ID settings.
+- A trusted Apple device (phone/iPad/Mac) to read the 6-digit code from.
 - An OpenClaw workspace you can add a skill to.
 
 ## 1. Install icloud-linux
@@ -21,70 +20,65 @@ it only drives the already-authenticated CLI.
 From a checkout of this repo:
 
 ```bash
-# from the repository root
-pip install .
-# or, for an isolated CLI install:
-pipx install .
+pip install .       # or: pipx install .  for an isolated CLI
 ```
 
-Verify the CLI is on your PATH:
+Check it's on your PATH:
 
 ```bash
 icloud-linux --help
 ```
 
-Optional but recommended — store your Apple app-specific password in the OS
-keyring so future logins do not re-prompt. Enable it once in
-`~/.config/icloud-linux/config.toml`:
+Optional: store your Apple app-specific password in the OS keyring so you don't
+get re-prompted. Turn it on once in `~/.config/icloud-linux/config.toml`:
 
 ```toml
 apple_id = "you@example.com"
-timezone = ""          # empty = use the system-local timezone
+timezone = ""          # empty = system timezone
 keyring = true
 ```
 
-Leave `timezone` empty to follow the host's local timezone, or set an IANA name
-(e.g. `"America/New_York"`). All command output is already in this timezone.
+Leave `timezone` empty to follow the host's timezone, or set an IANA name like
+`"America/New_York"`. All output is already in this timezone.
 
-## 2. Log in with 2FA (one time, interactive)
+## 2. Log in with 2FA (once)
 
 ```bash
 icloud-linux login
 ```
 
-The flow:
+What happens:
 
-1. Enter your **Apple ID** email if not already in the config.
-2. Enter your **Apple password** (input is hidden; it is never written to disk).
-3. Apple pushes a **6-digit 2FA code** to your trusted device — type it in.
-4. The session is trusted and cached under
-   `~/.local/share/icloud-linux/session/` (or `$XDG_DATA_HOME`). The password is
-   not stored unless you enabled the keyring.
+1. Enter your Apple ID email, if it's not already in the config.
+2. Enter your Apple password (hidden, never written to disk).
+3. Apple sends a 6-digit code to your trusted device; type it in.
+4. The session is cached under `~/.local/share/icloud-linux/session/` (or
+   `$XDG_DATA_HOME`). The password isn't stored unless you enabled the keyring.
 
-Confirm you are authenticated:
+Check you're in:
 
 ```bash
 icloud-linux status
 ```
 
-A healthy session prints an auth-status JSON object. If you instead get
+A good session prints an auth-status JSON object. If you get
 `{"ok": false, "error": {"code": "needs_login", ...}}`, the session is missing
-or expired — re-run `icloud-linux login`. (`legacy_2sa` means your account still
-uses two-step verification; switch it to 2FA in Apple ID settings first.)
+or expired, so run `icloud-linux login` again. (`legacy_2sa` means the account
+is still on two-step verification; switch it to 2FA in Apple ID settings first.)
 
-Sanity-check that data flows:
+Quick check that data flows:
 
 ```bash
-icloud-linux lists          # your reminder lists
-icloud-linux calendars      # your calendars
+icloud-linux lists
+icloud-linux calendars
 icloud-linux agenda --range today
 ```
 
-## 3. (Optional) Enable Notes access
+## 3. (Optional) Turn on Notes
 
-Notes are **read-only and disabled by default**, and the folder allowlist is
-**deny-by-default** — an empty allowlist exposes nothing. Notes can contain
-secrets, so only enable folders you are comfortable letting the agent read. In
+Notes are read-only and off by default, and the folder allowlist is
+deny-by-default, so an empty allowlist exposes nothing. Notes often hold
+secrets, so only open folders you're fine with the agent reading. In
 `~/.config/icloud-linux/config.toml`:
 
 ```toml
@@ -93,36 +87,32 @@ enabled = true
 allowed_folders = ["Shared with assistant"]
 ```
 
-Then `icloud-linux notes-list` will surface only those folders.
+Now `icloud-linux notes-list` shows only those folders.
 
-## 4. Register the skill in your OpenClaw workspace
+## 4. Register the skill
 
-OpenClaw skills are directories whose entrypoint is `SKILL.md`; the directory
-name becomes the invocation command (so this skill is invoked as `/icloud`).
+OpenClaw skills are directories with a `SKILL.md` entrypoint; the directory name
+becomes the command (so this one is `/icloud`).
 
-Point your workspace at the `skills/icloud/` directory in this repo. Either:
+Point your workspace at `skills/icloud/`. Either copy it in:
 
-- **Copy** it into your workspace's skills directory:
+```bash
+cp -r skills/icloud ~/.config/openclaw/skills/icloud
+```
 
-  ```bash
-  cp -r skills/icloud ~/.config/openclaw/skills/icloud
-  ```
+or symlink it so repo updates flow through:
 
-  (Use whatever skills path your OpenClaw workspace is configured to load.)
+```bash
+ln -s "$PWD/skills/icloud" ~/.config/openclaw/skills/icloud
+```
 
-- **Or symlink** it so updates to the repo flow through:
+(Use whatever skills path your workspace loads from.) Reload the workspace so it
+picks up the skill. You can now type `/icloud`, and the agent will also auto-load
+it when a request matches the description (calendar, reminders, agenda, notes).
 
-  ```bash
-  ln -s "$PWD/skills/icloud" ~/.config/openclaw/skills/icloud
-  ```
+## 5. Check it end to end
 
-Reload/restart the workspace so it picks up the new skill. You can now type
-`/icloud` to invoke it explicitly, and the agent will also auto-load it when a
-request matches its description (calendar, reminders, agenda, or notes).
-
-## 5. Verify end to end
-
-In the workspace, ask something the skill should handle, e.g.:
+In the workspace, ask something the skill should handle:
 
 > What's on my agenda today?
 
@@ -131,12 +121,11 @@ and due/overdue tasks. Then try a write:
 
 > Remind me to call the dentist tomorrow at 9am on my Personal list.
 
-The agent should resolve the list against `icloud-linux lists` and run
+It should resolve the list against `icloud-linux lists` and run
 `icloud-linux add-reminder --list "Personal" --title "Call the dentist" --due …`.
 
 ## Keeping the session alive
 
-Apple sessions expire periodically. When that happens the agent will report
-that you need to re-authenticate — just run `icloud-linux login` again. The
-agent will never do this for you; it has no access to your password or the
-login flow.
+Apple sessions expire every so often. When that happens the agent will tell you
+to re-authenticate; just run `icloud-linux login` again. It won't do this for
+you, since it has no access to your password or the login flow.

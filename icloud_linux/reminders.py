@@ -1,9 +1,9 @@
-"""Reminders R/W via CloudKit plus the agenda view.
+"""Reminders read/write via CloudKit plus the agenda view.
 
-Preserves the proven quirks: ``deleted`` filtering, completion by setting
-``completed=True`` + ``update`` (pyicloud has no ``complete()``), the slow
-all-lists scan backed by an on-disk cache (TTL 1800s, scope ``all_incomplete``),
-and the agenda half-open gating with overdue suppression for all-day tasks.
+Keeps the quirks that work: `deleted` filtering, completion via
+`completed=True` + `update` (pyicloud has no `complete()`), the slow all-lists
+scan backed by an on-disk cache (TTL 1800s, scope `all_incomplete`), and the
+agenda half-open gating that suppresses overdue for all-day tasks.
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ class Cache:
             pass
 
     def drop(self, reminder_id: str) -> None:
-        """Surgically remove an id from the cache and decrement count."""
+        """Remove a single id from the cache and decrement count."""
         c = self.read()
         if c and c.get("reminders") is not None:
             c["reminders"] = [
@@ -87,7 +87,7 @@ def _list_id_by_name(api: Any, name: str) -> str | None:
 
 
 def list_reminder_lists(api: Any) -> list[dict[str, Any]]:
-    """Return ``[{"title", "id"}]`` for every reminders list."""
+    """Return `[{"title", "id"}]` for every reminders list."""
     return [{"title": lst.title, "id": lst.id} for lst in api.reminders.lists()]
 
 
@@ -127,8 +127,8 @@ def get_reminders(
 ) -> dict[str, Any]:
     """Fetch reminders, optionally for one list, with status filtering.
 
-    When ``list_name`` is ``None`` the slow all-lists scan is served from the
-    cache (unless ``refresh``).
+    When `list_name` is None the slow all-lists scan is served from the cache
+    unless `refresh` is set.
     """
     if list_name is not None:
         lid = _list_id_by_name(api, list_name)
@@ -153,7 +153,7 @@ def get_reminders(
             ],
         }
 
-    # All-lists scan (slow) — cache only the incomplete scope.
+    # Slow all-lists scan; we only cache the incomplete scope.
     if cache and status == "incomplete" and not refresh and cache.fresh():
         data = cache.read()
         if data is not None:
@@ -208,7 +208,7 @@ def add_reminder(
     tz: ZoneInfo,
     cache: Cache | None = None,
 ) -> dict[str, Any]:
-    """Create a reminder. NOTE: pyicloud treats a naive ``due`` as UTC."""
+    """Create a reminder. Note that pyicloud treats a naive `due` as UTC."""
     lid = _list_id_by_name(api, list_name)
     if not lid:
         raise NotFoundError(f"list not found: {list_name}")
@@ -225,7 +225,7 @@ def add_reminder(
 def complete_reminder(
     api: Any, *, reminder_id: str, tz: ZoneInfo, cache: Cache | None = None
 ) -> dict[str, Any]:
-    """Mark a reminder complete via ``completed=True`` + ``update``."""
+    """Mark a reminder complete via `completed=True` + `update`."""
     r = api.reminders.get(reminder_id)
     if not r:
         raise NotFoundError(f"reminder not found: {reminder_id}")
@@ -257,9 +257,9 @@ def get_agenda(
     tz: ZoneInfo,
     cache: Cache | None = None,
 ) -> dict[str, Any]:
-    """Events + due tasks for a named range. Tasks are derived from cache.
+    """Events plus due tasks for a named range. Tasks come from the cache.
 
-    Tasks are gated half-open into the range; ``overdue`` is suppressed for
+    Tasks are gated half-open into the range, and `overdue` is suppressed for
     all-day tasks.
     """
     from .formatting import named_range

@@ -1,16 +1,16 @@
-"""stdlib ``argparse`` CLI for icloud-linux.
+"""stdlib argparse CLI for icloud-linux.
 
-The CLI is a thin shell over the public core facade in :mod:`icloud_linux.client`
-(re-exported from the package root). Every subcommand maps 1:1 to a core
-function and prints the core's JSON-serializable result to stdout, so agents and
-``SKILL.md`` can parse it deterministically.
+The CLI is a thin shell over the public core facade in `icloud_linux.client`
+(re-exported from the package root). Each subcommand maps 1:1 to a core function
+and prints its JSON-serializable result to stdout, so agents and `SKILL.md` can
+parse it deterministically.
 
-stdout is kept *pure JSON*: warnings are suppressed and the root logger is set
-to ``ERROR`` before anything runs. Success exits 0; any
-:class:`~icloud_linux.ICloudLinuxError` is printed as
-``{"ok": false, "error": {"code", "message"}}`` and exits 1.
+stdout stays pure JSON: warnings are suppressed and the root logger is set to
+`ERROR` before anything runs. Success exits 0; any `ICloudLinuxError` is printed
+as `{"ok": false, "error": {"code", "message"}}` and exits 1.
 
-No Russian strings, no hardcoded timezone, no hardcoded interpreter path.
+There are no Russian strings and nothing hardcodes a timezone or interpreter
+path.
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ def _emit(result: Any) -> None:
 
 
 def _resolve_config(args: argparse.Namespace) -> Config:
-    """Load config from ``--config`` and apply a per-run ``--tz`` override."""
+    """Load config from `--config` and apply a per-run `--tz` override."""
     cfg = load_config(getattr(args, "config", None))
     tz = getattr(args, "tz", None)
     if tz:
@@ -85,7 +85,7 @@ def _resolve_config(args: argparse.Namespace) -> Config:
 
 
 # --------------------------------------------------------------------------- #
-# Subcommand handlers — each returns a JSON-serializable result
+# Subcommand handlers, each returning a JSON-serializable result
 # --------------------------------------------------------------------------- #
 
 

@@ -1,4 +1,4 @@
-# --- Secrets & session state (NEVER COMMIT) ---
+# --- Secrets & session state (keep these out of git) ---
 # Saved iCloud session/cookies (under XDG data dir, but ignore any local copy):
 .creds
 session/

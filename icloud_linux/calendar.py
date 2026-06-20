@@ -1,8 +1,8 @@
-"""Calendar read/write against pyicloud's ``CalendarService``.
+"""Calendar read/write against pyicloud's `CalendarService`.
 
-Preserves the over-return client-side filtering quirk (the API returns more
-events than the window asks for) and serializes datetimes as ISO-8601. The
-timezone passed to new events is the configured tz name, never hardcoded.
+The API returns more events than the window asks for, so we re-filter on the
+client side. Datetimes are serialized as ISO-8601, and new events use the
+configured tz name rather than a hardcoded one.
 """
 
 from __future__ import annotations
@@ -19,12 +19,12 @@ def _get(e: Any, key: str) -> Any:
 
 
 def event_start(e: Any, tz: ZoneInfo) -> _dt.datetime | None:
-    """Aware start datetime of a raw event, or ``None``."""
+    """Aware start datetime of a raw event, or None."""
     return dt_from_apple_array(_get(e, "startDate"), tz)
 
 
 def list_calendars(api: Any) -> list[dict[str, Any]]:
-    """Return ``[{"title", "guid"}]`` for every calendar."""
+    """Return `[{"title", "guid"}]` for every calendar."""
     out: list[dict[str, Any]] = []
     for c in api.calendar.get_calendars(as_objs=False):
         out.append({"title": _get(c, "title"), "guid": _get(c, "guid")})
@@ -34,10 +34,10 @@ def list_calendars(api: Any) -> list[dict[str, Any]]:
 def get_events_in_range(
     api: Any, frm: _dt.datetime, to: _dt.datetime, tz: ZoneInfo
 ) -> list[Any]:
-    """Fetch events and re-filter half-open ``frm <= start < to``, sorted.
+    """Fetch events and re-filter half-open `frm <= start < to`, sorted.
 
-    The pyicloud API over-returns (whole month, inclusive endDate), so the
-    window must be enforced client-side.
+    pyicloud over-returns (whole month, inclusive endDate), so we enforce the
+    window on the client side.
     """
     res = [
         e
@@ -87,7 +87,7 @@ def add_event(
     location: str | None,
     tz: ZoneInfo,
 ) -> dict[str, Any]:
-    """Create an event in ``calendar`` (resolved by title). End defaults to +1h."""
+    """Create an event in `calendar` (resolved by title). End defaults to +1h."""
     from pyicloud.services.calendar import EventObject
 
     guid = _calendar_guid(api, calendar)

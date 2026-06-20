@@ -1,7 +1,7 @@
-"""TOML configuration at the XDG path: load/save, defaults, notes gating, and
-timezone resolution (system-local by default via ``tzlocal``).
+"""TOML config at the XDG path: load, save, defaults, notes gating, and timezone
+resolution (system-local by default via `tzlocal`).
 
-Never stores a password. No network or credential access at import time.
+Doesn't store a password, and touches no network or credentials at import time.
 """
 
 from __future__ import annotations
@@ -24,8 +24,8 @@ APP_NAME = "icloud-linux"
 class Config:
     """Immutable configuration.
 
-    ``timezone`` of ``None``/empty means the system-local timezone. Notes are
-    disabled by default and the folder allowlist denies everything when empty.
+    A `timezone` of None or empty means the system-local timezone. Notes are off
+    by default, and an empty folder allowlist denies everything.
     """
 
     apple_id: str | None = None
@@ -69,9 +69,9 @@ def default_session_dir() -> str:
 
 
 def load_config(path: str | None = None) -> Config:
-    """Load config from ``path`` (or the resolved XDG path).
+    """Load config from `path` (or the resolved XDG path).
 
-    A missing file yields an all-defaults ``Config``.
+    A missing file yields an all-defaults Config.
     """
     p = path or config_path()
     if not os.path.exists(p):
@@ -123,7 +123,7 @@ def save_config(cfg: Config, path: str | None = None) -> None:
 
 
 def resolve_timezone(cfg: Config) -> ZoneInfo:
-    """Return the configured ``ZoneInfo`` or the system-local one."""
+    """Return the configured ZoneInfo, or the system-local one."""
     if cfg.timezone:
         return ZoneInfo(cfg.timezone)
     try:

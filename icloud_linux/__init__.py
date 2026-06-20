@@ -1,8 +1,7 @@
 """icloud-linux: read/write iCloud Calendar & Reminders and read Notes on Linux.
 
-Public surface only. No side effects on import (no network, no credential
-reads) — this fixes the ground-truth bug where credentials were read from a
-plaintext file at import time.
+Public surface only. Importing this package has no side effects: it touches
+neither the network nor any credentials.
 """
 
 from __future__ import annotations
