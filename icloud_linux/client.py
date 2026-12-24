@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 from . import calendar as _calendar
 from . import notes as _notes
 from . import reminders as _reminders
-from .config import APP_NAME, Config, load_config, resolve_timezone
+from .config import APP_NAME, Config, load_config, resolve_timezone, save_config
 from .formatting import (
     AuthError,
     Legacy2SAError,
@@ -120,6 +120,13 @@ def login(
 
     if cfg.keyring and interactive and password is None:
         _keyring_set(aid, pw)
+
+    # Persist the apple_id so later non-interactive `connect()` calls can find
+    # the cached session; without this the config stays empty and every tool
+    # call fails with "no apple_id configured".
+    if cfg.apple_id != aid:
+        object.__setattr__(cfg, "apple_id", aid)
+        save_config(cfg)
 
     return Session(api, resolve_timezone(cfg), cfg)
 
