@@ -288,6 +288,10 @@ def add_reminder(
     due: str | _dt.datetime | None = None,
     notes: str | None = None,
     priority: int = 0,
+    flagged: bool = False,
+    all_day: bool = False,
+    parent_reminder_id: str | None = None,
+    alarm: bool = False,
 ) -> dict[str, Any]:
     """Create a reminder (priority in {0,1,5,9})."""
     return _reminders.add_reminder(
@@ -297,7 +301,119 @@ def add_reminder(
         due=_resolve_dt(due, session.tz),
         notes=notes,
         priority=priority,
+        flagged=flagged,
+        all_day=all_day,
+        parent_reminder_id=parent_reminder_id,
+        alarm=alarm,
         tz=session.tz,
+        cache=session.cache,
+    )
+
+
+def update_reminder(
+    session: Session,
+    *,
+    reminder_id: str,
+    title: str | None = None,
+    notes: str | None = None,
+    due: str | _dt.datetime | None = None,
+    priority: int | None = None,
+    flagged: bool | None = None,
+    all_day: bool | None = None,
+    completed: bool | None = None,
+) -> dict[str, Any]:
+    """Patch fields on an existing reminder; `due="none"` clears the due date."""
+    from .reminders import _UNSET
+
+    def _pick(value: Any) -> Any:
+        return _UNSET if value is None else value
+
+    due_val = due
+    if isinstance(due, str) and due.strip().lower() == "none":
+        due_val = "none"
+    else:
+        due_val = _resolve_dt(due, session.tz) if due is not None else _UNSET
+    return _reminders.update_reminder(
+        session.api,
+        reminder_id=reminder_id,
+        title=_pick(title),
+        notes=_pick(notes),
+        due=due_val,
+        priority=_pick(priority),
+        flagged=_pick(flagged),
+        all_day=_pick(all_day),
+        completed=_pick(completed),
+        tz=session.tz,
+        cache=session.cache,
+    )
+
+
+def get_reminder(session: Session, *, reminder_id: str) -> dict[str, Any]:
+    """Fetch one reminder with full detail (tags, recurrence, alarms, subtasks)."""
+    return _reminders.get_reminder(
+        session.api, reminder_id=reminder_id, tz=session.tz
+    )
+
+
+def list_subtasks(session: Session, *, reminder_id: str) -> dict[str, Any]:
+    """List the direct subtasks of a reminder."""
+    return _reminders.list_subtasks(
+        session.api, reminder_id=reminder_id, tz=session.tz
+    )
+
+
+def add_recurrence(
+    session: Session,
+    *,
+    reminder_id: str,
+    frequency: str = "daily",
+    interval: int = 1,
+    occurrence_count: int = 0,
+    days_of_week: list[str] | None = None,
+    days_of_the_month: list[int] | None = None,
+    weeks_of_the_year: list[int] | None = None,
+    months_of_the_year: list[int] | None = None,
+    set_positions: list[int] | None = None,
+) -> dict[str, Any]:
+    """Attach a recurrence rule to a reminder."""
+    return _reminders.add_recurrence(
+        session.api,
+        reminder_id=reminder_id,
+        frequency=frequency,
+        interval=interval,
+        occurrence_count=occurrence_count,
+        days_of_week=days_of_week,
+        days_of_the_month=days_of_the_month,
+        weeks_of_the_year=weeks_of_the_year,
+        months_of_the_year=months_of_the_year,
+        set_positions=set_positions,
+        tz=session.tz,
+        cache=session.cache,
+    )
+
+
+def remove_recurrence(
+    session: Session, *, reminder_id: str, rule_id: str
+) -> dict[str, Any]:
+    """Detach and delete a recurrence rule from a reminder."""
+    return _reminders.remove_recurrence(
+        session.api, reminder_id=reminder_id, rule_id=rule_id, tz=session.tz,
+        cache=session.cache,
+    )
+
+
+def add_tag(session: Session, *, reminder_id: str, name: str) -> dict[str, Any]:
+    """Attach a hashtag (tag) to a reminder."""
+    return _reminders.add_tag(
+        session.api, reminder_id=reminder_id, name=name, tz=session.tz,
+        cache=session.cache,
+    )
+
+
+def remove_tag(session: Session, *, reminder_id: str, name: str) -> dict[str, Any]:
+    """Remove a hashtag from a reminder, by exact name or id."""
+    return _reminders.remove_tag(
+        session.api, reminder_id=reminder_id, name=name, tz=session.tz,
         cache=session.cache,
     )
 

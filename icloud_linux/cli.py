@@ -26,22 +26,29 @@ from typing import Any
 from . import (
     __version__,
     add_event,
+    add_recurrence,
     add_reminder,
+    add_tag,
     auth_status,
     complete_reminder,
     connect,
     delete_event,
     delete_reminder,
     get_agenda,
+    get_reminder,
     get_reminders,
     list_calendars,
     list_events,
     list_reminder_lists,
+    list_subtasks,
     login,
     logout,
     notes_get,
     notes_list,
+    remove_recurrence,
+    remove_tag,
     to_error_dict,
+    update_reminder,
 )
 from .config import Config, load_config
 from .formatting import ICloudLinuxError, NeedsLoginError
@@ -178,7 +185,68 @@ def _cmd_add_reminder(args: argparse.Namespace) -> dict[str, Any]:
         due=args.due,
         notes=args.notes,
         priority=args.priority,
+        flagged=args.flagged,
+        all_day=args.all_day,
+        parent_reminder_id=args.parent,
+        alarm=args.alarm,
     )
+
+
+def _cmd_get_reminder(args: argparse.Namespace) -> dict[str, Any]:
+    session = connect(_resolve_config(args))
+    return get_reminder(session, reminder_id=args.id)
+
+
+def _cmd_update_reminder(args: argparse.Namespace) -> dict[str, Any]:
+    session = connect(_resolve_config(args))
+    return update_reminder(
+        session,
+        reminder_id=args.id,
+        title=args.title,
+        notes=args.notes,
+        due=args.due,
+        priority=args.priority,
+        flagged=args.flagged,
+        all_day=args.all_day,
+        completed=args.completed,
+    )
+
+
+def _cmd_subtasks(args: argparse.Namespace) -> dict[str, Any]:
+    session = connect(_resolve_config(args))
+    return list_subtasks(session, reminder_id=args.id)
+
+
+def _cmd_add_recurrence(args: argparse.Namespace) -> dict[str, Any]:
+    session = connect(_resolve_config(args))
+    days = args.days_of_week.split(",") if args.days_of_week else None
+    return add_recurrence(
+        session,
+        reminder_id=args.id,
+        frequency=args.frequency,
+        interval=args.interval,
+        occurrence_count=args.count,
+        days_of_week=days,
+        days_of_the_month=(
+            [int(x) for x in args.days_of_month.split(",")]
+            if args.days_of_month else None
+        ),
+    )
+
+
+def _cmd_remove_recurrence(args: argparse.Namespace) -> dict[str, Any]:
+    session = connect(_resolve_config(args))
+    return remove_recurrence(session, reminder_id=args.id, rule_id=args.rule)
+
+
+def _cmd_add_tag(args: argparse.Namespace) -> dict[str, Any]:
+    session = connect(_resolve_config(args))
+    return add_tag(session, reminder_id=args.id, name=args.name)
+
+
+def _cmd_remove_tag(args: argparse.Namespace) -> dict[str, Any]:
+    session = connect(_resolve_config(args))
+    return remove_tag(session, reminder_id=args.id, name=args.name)
 
 
 def _cmd_complete_reminder(args: argparse.Namespace) -> dict[str, Any]:
@@ -329,7 +397,94 @@ def build_parser() -> argparse.ArgumentParser:
     p_add_reminder.add_argument(
         "--priority", type=int, choices=PRIORITY_CHOICES, default=0
     )
+    p_add_reminder.add_argument(
+        "--flagged", action="store_true", help="flag the reminder"
+    )
+    p_add_reminder.add_argument(
+        "--all-day", action="store_true", help="treat the due date as all-day"
+    )
+    p_add_reminder.add_argument(
+        "--parent", metavar="ID", default=None, help="create as a subtask of this reminder"
+    )
+    p_add_reminder.add_argument(
+        "--alarm",
+        action="store_true",
+        help="also create a date alarm at the due date",
+    )
     p_add_reminder.set_defaults(func=_cmd_add_reminder)
+
+    p_get_reminder = sub.add_parser(
+        "get-reminder", help="fetch one reminder with full detail"
+    )
+    p_get_reminder.add_argument("--id", required=True, dest="id", metavar="ID")
+    p_get_reminder.set_defaults(func=_cmd_get_reminder)
+
+    p_upd_reminder = sub.add_parser(
+        "update-reminder", help="patch fields on a reminder"
+    )
+    p_upd_reminder.add_argument("--id", required=True, dest="id", metavar="ID")
+    p_upd_reminder.add_argument("--title", metavar="T", default=None)
+    p_upd_reminder.add_argument("--notes", metavar="S", default=None)
+    p_upd_reminder.add_argument(
+        "--due",
+        metavar="ISO",
+        default=None,
+        help="new due datetime, or 'none' to clear it",
+    )
+    p_upd_reminder.add_argument("--priority", type=int, choices=PRIORITY_CHOICES, default=None)
+    p_upd_reminder.add_argument(
+        "--flagged", action=argparse.BooleanOptionalAction, default=None
+    )
+    p_upd_reminder.add_argument(
+        "--all-day", action=argparse.BooleanOptionalAction, default=None
+    )
+    p_upd_reminder.add_argument(
+        "--completed", action=argparse.BooleanOptionalAction, default=None
+    )
+    p_upd_reminder.set_defaults(func=_cmd_update_reminder)
+
+    p_subtasks = sub.add_parser("subtasks", help="list a reminder's subtasks")
+    p_subtasks.add_argument("--id", required=True, dest="id", metavar="ID")
+    p_subtasks.set_defaults(func=_cmd_subtasks)
+
+    p_add_rec = sub.add_parser(
+        "add-recurrence", help="make a reminder repeat"
+    )
+    p_add_rec.add_argument("--id", required=True, dest="id", metavar="ID")
+    p_add_rec.add_argument(
+        "--frequency",
+        choices=("daily", "weekly", "monthly", "yearly", "hourly"),
+        default="daily",
+    )
+    p_add_rec.add_argument("--interval", type=int, default=1)
+    p_add_rec.add_argument("--count", type=int, default=0, metavar="N")
+    p_add_rec.add_argument(
+        "--days-of-week",
+        metavar="LIST",
+        default=None,
+        help="comma-separated, e.g. mon,wed,fri",
+    )
+    p_add_rec.add_argument(
+        "--days-of-month", metavar="LIST", default=None, help="comma-separated ints"
+    )
+    p_add_rec.set_defaults(func=_cmd_add_recurrence)
+
+    p_del_rec = sub.add_parser(
+        "remove-recurrence", help="detach a recurrence rule"
+    )
+    p_del_rec.add_argument("--id", required=True, dest="id", metavar="ID")
+    p_del_rec.add_argument("--rule", required=True, metavar="RULE_ID")
+    p_del_rec.set_defaults(func=_cmd_remove_recurrence)
+
+    p_add_tag = sub.add_parser("add-tag", help="attach a hashtag to a reminder")
+    p_add_tag.add_argument("--id", required=True, dest="id", metavar="ID")
+    p_add_tag.add_argument("--name", required=True, metavar="NAME")
+    p_add_tag.set_defaults(func=_cmd_add_tag)
+
+    p_del_tag = sub.add_parser("remove-tag", help="remove a hashtag from a reminder")
+    p_del_tag.add_argument("--id", required=True, dest="id", metavar="ID")
+    p_del_tag.add_argument("--name", required=True, metavar="NAME")
+    p_del_tag.set_defaults(func=_cmd_remove_tag)
 
     p_complete = sub.add_parser(
         "complete-reminder", help="mark a reminder complete"

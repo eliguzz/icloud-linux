@@ -40,7 +40,7 @@ classifiers = [
 # tzlocal resolves the system-local timezone. tomllib and zoneinfo are stdlib on
 # 3.11+ (hence requires-python >=3.11), so they aren't listed here.
 dependencies = [
-    "pyicloud>=2.6.5,<3",
+    "pyicloud>=2026.12.4",
     "tzlocal>=5.0",
 ]
 

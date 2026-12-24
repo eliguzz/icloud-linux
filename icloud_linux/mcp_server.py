@@ -41,8 +41,11 @@ from .formatting import NeedsLoginError, to_error_dict
 # --------------------------------------------------------------------------- #
 
 try:  # the `mcp` package is an optional extra: icloud-linux[mcp]
-    from mcp.server.fastmcp import FastMCP
-
+    try:
+        from mcp.server.fastmcp import FastMCP  # mcp 1.x
+    except ImportError:
+        # mcp 2.x renamed FastMCP to MCPServer; the decorator/run API is the same.
+        from mcp.server.mcpserver import MCPServer as FastMCP
     _MCP_IMPORT_ERROR: Exception | None = None
 except Exception as _exc:  # pragma: no cover - exercised only without the extra
     FastMCP = None  # type: ignore[assignment]
@@ -274,6 +277,10 @@ if FastMCP is not None:
         due: str | None = None,
         notes: str | None = None,
         priority: int = 0,
+        flagged: bool = False,
+        all_day: bool = False,
+        parent_reminder_id: str | None = None,
+        alarm: bool = False,
     ) -> str:
         """Create a reminder (writes via CloudKit).
 
@@ -287,6 +294,11 @@ if FastMCP is not None:
             notes: Optional note/description body.
             priority: One of `0` (none), `1` (low), `5` (medium),
                 `9` (high).
+            flagged: Flag the reminder (shows in the Flagged smart list).
+            all_day: Treat the due date as all-day.
+            parent_reminder_id: Create as a subtask of this reminder id.
+            alarm: Also create a date alarm at the due date so Apple devices
+                alert when it is due (requires a timed due date).
 
         Returns JSON `{"ok": true, "created": Reminder}`.
         """
@@ -299,7 +311,171 @@ if FastMCP is not None:
             due=due,
             notes=notes,
             priority=priority,
+            flagged=flagged,
+            all_day=all_day,
+            parent_reminder_id=parent_reminder_id,
+            alarm=alarm,
         )
+
+    @mcp.tool()
+    def update_reminder(
+        reminder_id: str,
+        title: str | None = None,
+        notes: str | None = None,
+        due: str | None = None,
+        priority: int | None = None,
+        flagged: bool | None = None,
+        all_day: bool | None = None,
+        completed: bool | None = None,
+    ) -> str:
+        """Patch fields on an existing reminder (writes via CloudKit).
+
+        Omitted arguments are left unchanged.
+
+        Args:
+            reminder_id: The reminder `id` (from `get_reminders`). Unknown id
+                -> error code `not_found`.
+            title: New title text.
+            notes: New notes body (empty string clears it).
+            due: New ISO-8601 due datetime, or the literal string `none` to
+                clear the due date. Date alarms follow a timed due date.
+            priority: New priority (0/1/5/9).
+            flagged: Set or clear the flag.
+            all_day: Make the due date all-day or timed.
+            completed: Complete or reopen the reminder.
+
+        Returns JSON `{"ok": true, "changed": [fields], "reminder": Reminder}`.
+        """
+        from . import client as _client
+
+        return _run(
+            _client.update_reminder,
+            reminder_id=reminder_id,
+            title=title,
+            notes=notes,
+            due=due,
+            priority=priority,
+            flagged=flagged,
+            all_day=all_day,
+            completed=completed,
+        )
+
+    @mcp.tool()
+    def get_reminder(reminder_id: str) -> str:
+        """Fetch one reminder with full detail (read-only).
+
+        Returns the base reminder shape plus `tags`, `recurrence` (rules),
+        `alarms` (with triggers), `attachments`, `early_reminders`, `urgent`,
+        `created`/`modified`, and its direct `subtasks`.
+
+        Args:
+            reminder_id: The reminder `id`. Unknown id -> `not_found`.
+        """
+        from . import client as _client
+
+        return _run(_client.get_reminder, reminder_id=reminder_id)
+
+    @mcp.tool()
+    def list_subtasks(reminder_id: str) -> str:
+        """List the direct subtasks of a reminder (read-only).
+
+        Args:
+            reminder_id: The parent reminder `id`. Unknown id -> `not_found`.
+
+        Returns JSON `{"parent": {"id", "title"}, "count", "subtasks":
+        [Reminder]}`.
+        """
+        from . import client as _client
+
+        return _run(_client.list_subtasks, reminder_id=reminder_id)
+
+    @mcp.tool()
+    def add_recurrence(
+        reminder_id: str,
+        frequency: str = "daily",
+        interval: int = 1,
+        occurrence_count: int = 0,
+        days_of_week: list[str] | None = None,
+        days_of_the_month: list[int] | None = None,
+        weeks_of_the_year: list[int] | None = None,
+        months_of_the_year: list[int] | None = None,
+        set_positions: list[int] | None = None,
+    ) -> str:
+        """Make a reminder repeat by attaching a recurrence rule (writes).
+
+        Args:
+            reminder_id: The reminder `id`. Unknown id -> `not_found`.
+            frequency: `daily` (default), `weekly`, `monthly`, `yearly`, or
+                `hourly`.
+            interval: Repeat every N periods (default 1).
+            occurrence_count: Stop after N occurrences; `0` (default) means
+                open-ended.
+            days_of_week: For weekly rules, e.g. `["mon", "wed", "fri"]` or
+                one-based ints (1 Sunday ... 7 Saturday).
+            days_of_the_month: For monthly rules, e.g. `[1, 15]`.
+            weeks_of_the_year / months_of_the_year / set_positions: Narrower
+                selectors per Apple's rule model.
+
+        Returns JSON `{"ok": true, "rule": {...}}`.
+        """
+        from . import client as _client
+
+        return _run(
+            _client.add_recurrence,
+            reminder_id=reminder_id,
+            frequency=frequency,
+            interval=interval,
+            occurrence_count=occurrence_count,
+            days_of_week=days_of_week,
+            days_of_the_month=days_of_the_month,
+            weeks_of_the_year=weeks_of_the_year,
+            months_of_the_year=months_of_the_year,
+            set_positions=set_positions,
+        )
+
+    @mcp.tool()
+    def remove_recurrence(reminder_id: str, rule_id: str) -> str:
+        """Detach and delete a recurrence rule from a reminder (writes).
+
+        Args:
+            reminder_id: The reminder `id`.
+            rule_id: The rule `id` (from `get_reminder`). Unknown -> `not_found`.
+
+        Returns JSON `{"ok": true, "removed": rule_id}`.
+        """
+        from . import client as _client
+
+        return _run(
+            _client.remove_recurrence, reminder_id=reminder_id, rule_id=rule_id
+        )
+
+    @mcp.tool()
+    def add_reminder_tag(reminder_id: str, name: str) -> str:
+        """Attach a hashtag (tag) to a reminder (writes).
+
+        Args:
+            reminder_id: The reminder `id`.
+            name: Tag name without `#` (a leading `#` is stripped).
+
+        Returns JSON `{"ok": true, "tag": {"id", "name"}}`.
+        """
+        from . import client as _client
+
+        return _run(_client.add_tag, reminder_id=reminder_id, name=name)
+
+    @mcp.tool()
+    def remove_reminder_tag(reminder_id: str, name: str) -> str:
+        """Remove a hashtag from a reminder, by exact name or id (writes).
+
+        Args:
+            reminder_id: The reminder `id`.
+            name: Tag name or id (from `get_reminder`). Not found -> `not_found`.
+
+        Returns JSON `{"ok": true, "removed": {"id", "name"}}`.
+        """
+        from . import client as _client
+
+        return _run(_client.remove_tag, reminder_id=reminder_id, name=name)
 
     @mcp.tool()
     def complete_reminder(reminder_id: str) -> str:

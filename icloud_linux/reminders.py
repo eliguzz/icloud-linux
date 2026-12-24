@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from . import calendar as _calendar
 from .formatting import (
     NotFoundError,
+    ValidationError,
     fmt_iso,
     now_local,
     parse_dt,
@@ -86,22 +87,109 @@ def _list_id_by_name(api: Any, name: str) -> str | None:
     return None
 
 
+# Apple wire values for recurrence frequency and one-based weekday numbering
+# (1 Sunday ... 7 Saturday). MCP/CLI surfaces accept the friendly names.
+_FREQ_TO_WIRE = {"daily": 0, "weekly": 1, "monthly": 2, "yearly": 3, "hourly": 4}
+_WIRE_TO_FREQ = {v: k for k, v in _FREQ_TO_WIRE.items()}
+_DOW_TO_WIRE = {"sun": 1, "mon": 2, "tue": 3, "wed": 4, "thu": 5, "fri": 6, "sat": 7}
+_WIRE_TO_DOW = {v: k for k, v in _DOW_TO_WIRE.items()}
+
+
+def _frequency_name(value: Any) -> str:
+    try:
+        return _WIRE_TO_FREQ.get(int(value), str(value))
+    except Exception:
+        return str(value)
+
+
+def _serialize_recurrence_rule(rule: Any) -> dict[str, Any]:
+    return {
+        "id": rule.id,
+        "frequency": _frequency_name(rule.frequency),
+        "interval": rule.interval,
+        "occurrence_count": rule.occurrence_count,
+        "first_day_of_week": rule.first_day_of_week,
+        "days_of_the_week": [
+            {
+                "day": _WIRE_TO_DOW.get(d.day_of_the_week, d.day_of_the_week),
+                "week_number": d.week_number,
+            }
+            for d in (rule.days_of_the_week or [])
+        ],
+        "days_of_the_month": list(rule.days_of_the_month or []),
+        "months_of_the_year": list(rule.months_of_the_year or []),
+        "weeks_of_the_year": list(rule.weeks_of_the_year or []),
+        "set_positions": list(rule.set_positions or []),
+    }
+
+
+def _serialize_trigger(trigger: Any) -> dict[str, Any]:
+    if trigger is None:
+        return {"type": "none"}
+    tname = type(trigger).__name__
+    if tname == "DateTrigger":
+        dc = trigger.date_components
+        comps = None
+        if dc is not None:
+            comps = {
+                k: getattr(dc, k)
+                for k in (
+                    "year", "month", "day", "hour", "minute", "second",
+                    "weekday", "week_of_month", "week_of_year",
+                )
+                if getattr(dc, k, None) is not None
+            }
+        return {"type": "date", "components": comps}
+    if tname == "LocationTrigger":
+        return {
+            "type": "location",
+            "title": trigger.title,
+            "address": trigger.address,
+            "latitude": trigger.latitude,
+            "longitude": trigger.longitude,
+            "radius": trigger.radius,
+            "proximity": str(trigger.proximity),
+        }
+    if tname == "VehicleTrigger":
+        return {"type": "vehicle", "event": trigger.event}
+    return {"type": tname.lower()}
+
+
+def _serialize_alarm(alarm: Any) -> dict[str, Any]:
+    """Serialize an `AlarmWithTrigger` pair (or a bare Alarm) to JSON."""
+    inner = getattr(alarm, "alarm", alarm)
+    return {
+        "id": inner.id,
+        "trigger": _serialize_trigger(getattr(alarm, "trigger", None)),
+    }
+
+
 def list_reminder_lists(api: Any) -> list[dict[str, Any]]:
     """Return `[{"title", "id"}]` for every reminders list."""
     return [{"title": lst.title, "id": lst.id} for lst in api.reminders.lists()]
 
 
 def serialize_reminder(
-    r: Any, tz: ZoneInfo, list_name: str | None
+    r: Any,
+    tz: ZoneInfo,
+    list_name: str | None,
+    detail: bool = False,
+    svc: Any = None,
 ) -> dict[str, Any]:
-    """Serialize a Reminder to the canonical JSON shape."""
+    """Serialize a Reminder to the canonical JSON shape.
+
+    Base shape is cheap (model fields only). With `detail=True` the service
+    helpers are consulted (via `svc`, the `api.reminders` service) for tags,
+    recurrence rules, alarms and attachments; use that for a single reminder,
+    never inside an all-lists scan.
+    """
     raw = str(r.due_date) if r.due_date else None
     due = reminder_due(raw, tz)
     due_time: str | None = None
     if due["due_local"] and not due["all_day"]:
         local = parse_dt(due["due_local"], tz)
         due_time = local.strftime("%H:%M")
-    return {
+    out: dict[str, Any] = {
         "id": r.id,
         "title": r.title,
         "notes": (getattr(r, "desc", None) or None),
@@ -111,8 +199,31 @@ def serialize_reminder(
         "due_time": due_time,
         "all_day": due["all_day"],
         "priority": getattr(r, "priority", 0),
+        "flagged": bool(getattr(r, "flagged", False)),
+        "parent_reminder_id": getattr(r, "parent_reminder_id", None),
         "list": list_name,
     }
+    if detail:
+        if svc is None:
+            raise ValueError("detail serialization requires the reminders service")
+        out["tags"] = [h.name for h in svc.tags_for(r)]
+        out["recurrence"] = [_serialize_recurrence_rule(x) for x in svc.recurrence_rules_for(r)]
+        out["alarms"] = [
+            _serialize_alarm(a) for a in svc.alarms_for(r)
+        ]
+        out["attachments"] = [
+            {"id": a.id, "type": type(a).__name__, "url": getattr(a, "url", None),
+             "filename": getattr(a, "filename", None)}
+            for a in svc.attachments_for(r)
+        ]
+        out["early_reminders"] = [
+            {"count": e.count, "unit": str(e.unit)}
+            for e in (getattr(r, "early_reminders", ()) or ())
+        ]
+        out["urgent"] = bool(getattr(getattr(r, "urgent", None), "enabled", False))
+        out["created"] = fmt_iso(getattr(r, "created", None))
+        out["modified"] = fmt_iso(getattr(r, "modified", None))
+    return out
 
 
 def get_reminders(
@@ -205,19 +316,38 @@ def add_reminder(
     due: _dt.datetime | None,
     notes: str | None,
     priority: int = 0,
+    flagged: bool = False,
+    all_day: bool = False,
+    parent_reminder_id: str | None = None,
+    alarm: bool = False,
     tz: ZoneInfo,
     cache: Cache | None = None,
 ) -> dict[str, Any]:
-    """Create a reminder. Note that pyicloud treats a naive `due` as UTC."""
+    """Create a reminder. Note that pyicloud treats a naive `due` as UTC.
+
+    `alarm=True` also creates a date alarm at the due date so Apple devices
+    alert when the reminder is due (requires a timed due date). The IANA time
+    zone for the due date is taken from the resolved datetime's zone, never
+    hardcoded.
+    """
     lid = _list_id_by_name(api, list_name)
     if not lid:
         raise NotFoundError(f"list not found: {list_name}")
+    time_zone = None
+    if due is not None and due.tzinfo is not None:
+        key = getattr(due.tzinfo, "key", None)
+        time_zone = key if key and key != "UTC" else None
     r = api.reminders.create(
         list_id=lid,
         title=title,
         desc=notes or "",
         due_date=due,
         priority=priority,
+        flagged=flagged,
+        all_day=all_day,
+        parent_reminder_id=parent_reminder_id,
+        time_zone=time_zone,
+        alarm=alarm,
     )
     return {"ok": True, "created": serialize_reminder(r, tz, list_name)}
 
@@ -248,6 +378,223 @@ def delete_reminder(
     if cache:
         cache.drop(reminder_id)
     return {"ok": True, "deleted": {"id": reminder_id, "title": title}}
+
+
+_UNSET = object()
+
+
+def update_reminder(
+    api: Any,
+    *,
+    reminder_id: str,
+    title: Any = _UNSET,
+    notes: Any = _UNSET,
+    due: Any = _UNSET,
+    priority: Any = _UNSET,
+    flagged: Any = _UNSET,
+    all_day: Any = _UNSET,
+    completed: Any = _UNSET,
+    tz: ZoneInfo,
+    cache: Cache | None = None,
+) -> dict[str, Any]:
+    """Patch fields on an existing reminder.
+
+    Omitted arguments are left unchanged. `due` accepts an ISO-8601 string or
+    datetime to set a new due date, or the literal string `"none"` to clear
+    it. Date alarms follow a timed due date automatically (they move with it
+    and are removed when the due date is cleared or made all-day).
+    """
+    r = api.reminders.get(reminder_id)
+    if not r:
+        raise NotFoundError(f"reminder not found: {reminder_id}")
+    changed: list[str] = []
+    if title is not _UNSET:
+        r.title = title
+        changed.append("title")
+    if notes is not _UNSET:
+        r.desc = notes or ""
+        changed.append("notes")
+    if due is not _UNSET:
+        if isinstance(due, str) and due.strip().lower() == "none":
+            r.due_date = None
+        else:
+            r.due_date = due if isinstance(due, _dt.datetime) else parse_dt(due, tz)
+            if r.due_date is not None and r.due_date.tzinfo is None:
+                r.due_date = r.due_date.replace(tzinfo=tz)
+        changed.append("due")
+    if priority is not _UNSET:
+        r.priority = int(priority)
+        changed.append("priority")
+    if flagged is not _UNSET:
+        r.flagged = bool(flagged)
+        changed.append("flagged")
+    if all_day is not _UNSET:
+        r.all_day = bool(all_day)
+        changed.append("all_day")
+    if completed is not _UNSET:
+        r.completed = bool(completed)
+        changed.append("completed")
+    if not changed:
+        raise ValidationError("no fields to update")
+    api.reminders.update(r)
+    if cache:
+        cache.drop(reminder_id)
+    names = _name_map(api)
+    return {
+        "ok": True,
+        "changed": changed,
+        "reminder": serialize_reminder(r, tz, names.get(r.list_id)),
+    }
+
+
+def get_reminder(
+    api: Any, *, reminder_id: str, tz: ZoneInfo
+) -> dict[str, Any]:
+    """Fetch one reminder with full detail: tags, recurrence, alarms,
+    attachments, early reminders, urgent state, and its subtasks."""
+    r = api.reminders.get(reminder_id)
+    if not r:
+        raise NotFoundError(f"reminder not found: {reminder_id}")
+    names = _name_map(api)
+    out = serialize_reminder(r, tz, names.get(r.list_id), detail=True, svc=api.reminders)
+    out["subtasks"] = [
+        serialize_reminder(s, tz, names.get(s.list_id))
+        for s in api.reminders.reminders()
+        if getattr(s, "parent_reminder_id", None) == reminder_id
+        and not getattr(s, "deleted", False)
+    ]
+    return {"ok": True, "reminder": out}
+
+
+def list_subtasks(
+    api: Any, *, reminder_id: str, tz: ZoneInfo
+) -> dict[str, Any]:
+    """List the direct subtasks of a reminder."""
+    parent = api.reminders.get(reminder_id)
+    if not parent:
+        raise NotFoundError(f"reminder not found: {reminder_id}")
+    names = _name_map(api)
+    items = [
+        s
+        for s in api.reminders.reminders()
+        if getattr(s, "parent_reminder_id", None) == reminder_id
+        and not getattr(s, "deleted", False)
+    ]
+    return {
+        "parent": {"id": reminder_id, "title": parent.title},
+        "count": len(items),
+        "subtasks": [serialize_reminder(s, tz, names.get(s.list_id)) for s in items],
+    }
+
+
+def add_recurrence(
+    api: Any,
+    *,
+    reminder_id: str,
+    frequency: str = "daily",
+    interval: int = 1,
+    occurrence_count: int = 0,
+    days_of_week: list[str] | None = None,
+    days_of_the_month: list[int] | None = None,
+    weeks_of_the_year: list[int] | None = None,
+    months_of_the_year: list[int] | None = None,
+    set_positions: list[int] | None = None,
+    tz: ZoneInfo,
+    cache: Cache | None = None,
+) -> dict[str, Any]:
+    """Attach a recurrence rule to a reminder.
+
+    `frequency` is one of daily/weekly/monthly/yearly/hourly. `days_of_week`
+    accepts names (sun..sat) or one-based ints (1 Sunday ... 7 Saturday).
+    `occurrence_count=0` means open-ended.
+    """
+    from pyicloud.services.reminders.models.domain import (
+        RecurrenceDayOfWeek,
+        RecurrenceFrequency,
+    )
+
+    freq_key = str(frequency).strip().lower()
+    if freq_key not in _FREQ_TO_WIRE:
+        raise ValidationError(
+            f"frequency must be one of {sorted(_FREQ_TO_WIRE)}, got {frequency!r}"
+        )
+    r = api.reminders.get(reminder_id)
+    if not r:
+        raise NotFoundError(f"reminder not found: {reminder_id}")
+    dow: list[RecurrenceDayOfWeek] | None = None
+    if days_of_week:
+        dow = []
+        for d in days_of_week:
+            if isinstance(d, str):
+                n = _DOW_TO_WIRE.get(d.strip().lower()[:3])
+                if n is None:
+                    raise ValidationError(f"unknown weekday {d!r}")
+            else:
+                n = int(d)
+            dow.append(RecurrenceDayOfWeek(day_of_the_week=n, week_number=0))
+    rule = api.reminders.create_recurrence_rule(
+        r,
+        frequency=RecurrenceFrequency(_FREQ_TO_WIRE[freq_key]),
+        interval=interval,
+        occurrence_count=occurrence_count,
+        days_of_the_week=dow,
+        days_of_the_month=days_of_the_month,
+        weeks_of_the_year=weeks_of_the_year,
+        months_of_the_year=months_of_the_year,
+        set_positions=set_positions,
+    )
+    if cache:
+        cache.drop(reminder_id)
+    return {"ok": True, "rule": _serialize_recurrence_rule(rule)}
+
+
+def remove_recurrence(
+    api: Any, *, reminder_id: str, rule_id: str, tz: ZoneInfo,
+    cache: Cache | None = None,
+) -> dict[str, Any]:
+    """Detach and delete a recurrence rule from a reminder."""
+    r = api.reminders.get(reminder_id)
+    if not r:
+        raise NotFoundError(f"reminder not found: {reminder_id}")
+    for rule in api.reminders.recurrence_rules_for(r):
+        if rule.id == rule_id:
+            api.reminders.delete_recurrence_rule(r, rule)
+            if cache:
+                cache.drop(reminder_id)
+            return {"ok": True, "removed": rule_id}
+    raise NotFoundError(f"recurrence rule not found: {rule_id}")
+
+
+def add_tag(
+    api: Any, *, reminder_id: str, name: str, tz: ZoneInfo,
+    cache: Cache | None = None,
+) -> dict[str, Any]:
+    """Attach a hashtag (tag) to a reminder."""
+    r = api.reminders.get(reminder_id)
+    if not r:
+        raise NotFoundError(f"reminder not found: {reminder_id}")
+    h = api.reminders.create_hashtag(r, name.lstrip("#"))
+    if cache:
+        cache.drop(reminder_id)
+    return {"ok": True, "tag": {"id": h.id, "name": h.name}}
+
+
+def remove_tag(
+    api: Any, *, reminder_id: str, name: str, tz: ZoneInfo,
+    cache: Cache | None = None,
+) -> dict[str, Any]:
+    """Remove a hashtag from a reminder, by exact name or id."""
+    r = api.reminders.get(reminder_id)
+    if not r:
+        raise NotFoundError(f"reminder not found: {reminder_id}")
+    target = name.lstrip("#")
+    for h in api.reminders.tags_for(r):
+        if h.name == target or h.id == name:
+            api.reminders.delete_hashtag(r, h)
+            if cache:
+                cache.drop(reminder_id)
+            return {"ok": True, "removed": {"id": h.id, "name": h.name}}
+    raise NotFoundError(f"tag not found on reminder: {name}")
 
 
 def get_agenda(
