@@ -18,9 +18,15 @@ def _get(e: Any, key: str) -> Any:
     return e.get(key) if isinstance(e, dict) else getattr(e, key, None)
 
 
+def _event_tz(e: Any, default: ZoneInfo) -> ZoneInfo:
+    """The event's own IANA zone when present, else the session default."""
+    name = _get(e, "tz")
+    return ZoneInfo(name) if name else default
+
+
 def event_start(e: Any, tz: ZoneInfo) -> _dt.datetime | None:
-    """Aware start datetime of a raw event, or None."""
-    return dt_from_apple_array(_get(e, "startDate"), tz)
+    """Aware start datetime of a raw event, in the event's own zone."""
+    return dt_from_apple_array(_get(e, "startDate"), _event_tz(e, tz))
 
 
 def list_calendars(api: Any) -> list[dict[str, Any]]:
@@ -50,8 +56,9 @@ def get_events_in_range(
 
 def serialize_event(e: Any, tz: ZoneInfo) -> dict[str, Any]:
     """Serialize a raw event to the canonical JSON shape."""
-    start = event_start(e, tz)
-    end = dt_from_apple_array(_get(e, "endDate"), tz)
+    etz = _event_tz(e, tz)
+    start = dt_from_apple_array(_get(e, "startDate"), etz)
+    end = dt_from_apple_array(_get(e, "endDate"), etz)
     return {
         "guid": _get(e, "guid"),
         "title": _get(e, "title"),
@@ -95,12 +102,17 @@ def add_event(
         raise NotFoundError(f"calendar not found: {calendar}")
     if end is None:
         end = start + _dt.timedelta(hours=1)
+    # EventObject expects naive wall-clock times plus an IANA tz string.
+    # Derive the event's zone from the start datetime's own tzinfo (the
+    # session tz may differ — e.g. a UTC server — and would shift the event),
+    # then strip the offset before passing the wall-clock components.
+    start_tz = start.tzinfo or tz
     ev = EventObject(
         pguid=guid,
         title=title,
-        start_date=start,
-        end_date=end,
-        tz=str(tz),
+        start_date=start.replace(tzinfo=None),
+        end_date=end.replace(tzinfo=None),
+        tz=str(getattr(start_tz, "key", start_tz)),
         location=location or "",
     )
     api.calendar.add_event(ev)
