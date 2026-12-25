@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import logging
 import os
 import time
 from typing import Any, Literal
@@ -29,6 +30,8 @@ APP_NAME = "icloud-linux"
 CACHE_TTL = 1800
 CACHE_SCOPE = "all_incomplete"
 
+logger = logging.getLogger(__name__)
+
 
 class Cache:
     """JSON disk cache for the all-lists incomplete scan."""
@@ -37,10 +40,21 @@ class Cache:
         self.path = path or _default_cache_path()
 
     def fresh(self) -> bool:
-        return (
-            os.path.exists(self.path)
-            and (time.time() - os.path.getmtime(self.path)) < CACHE_TTL
-        )
+        """True when a cached scan exists and is younger than the TTL.
+
+        Age is measured from the stored `scanned_at` timestamp, not the file
+        mtime, so upsert/drop (which rewrite the file) do not reset the age.
+        """
+        c = self.read()
+        if not c:
+            return False
+        scanned_at = c.get("scanned_at")
+        if scanned_at is None:
+            return False
+        try:
+            return (time.time() - float(scanned_at)) < CACHE_TTL
+        except (TypeError, ValueError):
+            return False
 
     def read(self) -> dict[str, Any] | None:
         if not os.path.exists(self.path):
@@ -112,14 +126,21 @@ def _refresh_cache(cache: "Cache | None", api: Any, r: Any, tz: ZoneInfo) -> Non
     into the cache, so the agenda keeps showing it with the new fields instead
     of it vanishing until a full refresh. One that has been completed is
     dropped from the incomplete scope.
+
+    Best-effort: the iCloud write has already succeeded by the time this runs,
+    so any failure here is logged and swallowed rather than raised — the caller
+    still returns success.
     """
     if not cache:
         return
-    if getattr(r, "completed", False):
-        cache.drop(r.id)
-    else:
-        names = _name_map(api)
-        cache.upsert(serialize_reminder(r, tz, names.get(r.list_id)))
+    try:
+        if getattr(r, "completed", False):
+            cache.drop(r.id)
+        else:
+            names = _name_map(api)
+            cache.upsert(serialize_reminder(r, tz, names.get(r.list_id)))
+    except Exception as exc:
+        logger.warning("cache refresh failed after iCloud write: %s", exc)
 
 
 # Apple wire values for recurrence frequency and one-based weekday numbering
@@ -330,7 +351,12 @@ def get_reminders(
     }
     if cache and status == "incomplete" and not limit:
         cache.write(
-            {"scope": CACHE_SCOPE, "count": len(serialized), "reminders": serialized}
+            {
+                "scope": CACHE_SCOPE,
+                "count": len(serialized),
+                "reminders": serialized,
+                "scanned_at": time.time(),
+            }
         )
     return result
 
@@ -384,6 +410,7 @@ def add_reminder(
         time_zone=time_zone,
         alarm=alarm,
     )
+    _refresh_cache(cache, api, r, tz)
     return {"ok": True, "created": serialize_reminder(r, tz, list_name)}
 
 
@@ -653,9 +680,17 @@ def get_agenda(
 
     tasks: list[dict[str, Any]] = []
     from_cache = False
-    data = cache.read() if cache else None
+    data = None
+    if cache:
+        if cache.fresh():
+            data = cache.read()
+            from_cache = True
+        else:
+            # cache missing or stale — rescan all lists and refresh the cache
+            data = get_reminders(
+                api, status="incomplete", tz=tz, cache=cache, refresh=True
+            )
     if data and data.get("reminders") is not None:
-        from_cache = True
         for r in data["reminders"]:
             due = reminder_due(r.get("due_iso") or r.get("due"), tz)
             if not due["due_local"]:

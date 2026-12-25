@@ -140,13 +140,17 @@ def add_event(
     # offset. Converting end into start's zone matters when the two arrive
     # with different UTC offsets: stripping each independently would label
     # end's wall-clock time with start's zone and save the wrong instant.
+    # A fixed-offset start (no IANA key) is not a valid EventObject zone, so
+    # fall back to the session timezone and save that instead.
     start_tz = start.tzinfo or tz
+    if getattr(start_tz, "key", None) is None:
+        start_tz = tz
     ev = EventObject(
         pguid=guid,
         title=title,
         start_date=start.astimezone(start_tz).replace(tzinfo=None),
         end_date=end.astimezone(start_tz).replace(tzinfo=None),
-        tz=str(getattr(start_tz, "key", start_tz)),
+        tz=str(start_tz.key),
         location=location or "",
     )
     api.calendar.add_event(ev)

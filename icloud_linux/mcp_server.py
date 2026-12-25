@@ -566,8 +566,9 @@ if FastMCP is not None:
 
         Returns JSON `{"total", "matched", "count", "sort", "contacts":
         [Contact]}` where each Contact is `{"id", "name", "phones", "emails",
-        "company", "modified", "created"}`. Phone numbers are masked by
-        iCloud (e.g. `+124****7343`).
+        "company", "company_name", "modified", "created"}`. Phone numbers may
+        appear masked (e.g. `+124****7343`); that masking is applied by the
+        calling agent, not iCloud — other apps see the full number.
         """
         from . import client as _client
 

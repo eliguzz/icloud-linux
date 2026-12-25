@@ -163,7 +163,7 @@ try to get around it. Never create, edit, or delete a note.
 icloud-linux contacts                              # all, most-recently-modified first
 icloud-linux contacts --search "Josh" --limit 20   # filter by name or company
 icloud-linux contacts --sort name                  # alphabetical
-icloud-linux get-contact --id-or-name "Josh"       # one contact by id, name, or company
+icloud-linux get-contact --id "Josh"                 # one contact by id, name, or company
 icloud-linux me-card                               # the user's own card
 ```
 Only when the user asks about a person or their contacts. Contacts are

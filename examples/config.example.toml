@@ -40,3 +40,8 @@ enabled = false
 allowed_folders = []
 # Example:
 # allowed_folders = ["Shared", "Shopping"]
+
+[contacts]
+# Contacts access is read-only and off by default, like Notes. Enable it to let
+# agents list/search your iCloud contacts (name or company).
+enabled = false

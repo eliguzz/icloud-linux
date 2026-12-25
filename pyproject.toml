@@ -63,6 +63,9 @@ Homepage = "https://github.com/chesnokpeter/icloud-linux"
 Repository = "https://github.com/chesnokpeter/icloud-linux"
 Issues = "https://github.com/chesnokpeter/icloud-linux/issues"
 
+[tool.hatch.metadata]
+allow-direct-references = true
+
 [tool.hatch.build.targets.wheel]
 packages = ["icloud_linux"]
 

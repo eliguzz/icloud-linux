@@ -211,7 +211,7 @@ value is interpreted in the configured timezone.
 | Command | Description |
 |---|---|
 | `icloud-linux contacts [--search S] [--limit N] [--sort modified\|name]` | List contacts, most-recently-modified first by default. `--search` matches name or company. |
-| `icloud-linux get-contact --id-or-name X` | Fetch one contact by contactId, exact name, or company name. |
+| `icloud-linux get-contact --id X` | Fetch one contact by contactId, exact name, or company name. |
 | `icloud-linux me-card` | The user's own contact card. |
 
 Contacts are off by default like Notes; enable with `[contacts].enabled = true`
