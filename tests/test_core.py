@@ -5,12 +5,16 @@ Run with: python -m unittest discover -s tests   (or pytest).
 
 from __future__ import annotations
 
+import asyncio
 import datetime as _dt
+import io
+import logging
 import os
 import tempfile
 import time
 import tomllib
 import unittest
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 from icloud_linux import calendar as cal
@@ -779,6 +783,59 @@ class TestSubtasksScanOneList(unittest.TestCase):
         )
         self.assertEqual(rec.calls[0]["include_completed"], True)
         self.assertEqual(sorted(s["id"] for s in out["subtasks"]), ["C1", "C2"])
+
+
+class TestToolLogging(unittest.TestCase):
+    """mcp.call_tool runs the @_logged wrapper: one log line per call."""
+
+    def _capture(self):
+        buf = io.StringIO()
+        h = logging.StreamHandler(buf)
+        h.setFormatter(logging.Formatter("%(message)s"))
+        lg = logging.getLogger("icloud-linux-mcp")
+        lg.addHandler(h)
+        lg.setLevel(logging.INFO)
+        self.addCleanup(lg.removeHandler, h)
+        return buf
+
+    def _lines(self, buf, tool):
+        return [ln for ln in buf.getvalue().splitlines() if tool in ln]
+
+    def test_successful_call_logs_name_and_duration_only(self):
+        from icloud_linux import client, mcp_server
+
+        buf = self._capture()
+        with mock.patch.object(mcp_server, "_get_session", return_value=object()), \
+                mock.patch.object(client, "list_calendars",
+                                  return_value=[{"title": "Secret", "guid": "g1"}]):
+            asyncio.run(mcp_server.mcp.call_tool("list_calendars", {}))
+        lines = self._lines(buf, "list_calendars")
+        self.assertEqual(len(lines), 1)
+        self.assertIn(" ok ", lines[0])
+        self.assertRegex(lines[0], r"in \d+\.\d+s")
+        # no arguments or results leaked into the log line
+        self.assertNotIn("Secret", lines[0])
+        self.assertNotIn("title", lines[0])
+        self.assertNotIn("g1", lines[0])
+
+    def test_failing_call_logs_failure(self):
+        from icloud_linux import mcp_server
+        from icloud_linux.formatting import NeedsLoginError
+
+        buf = self._capture()
+
+        def _boom():
+            raise NeedsLoginError("no session")
+
+        with mock.patch.object(mcp_server, "_get_session", side_effect=_boom):
+            asyncio.run(mcp_server.mcp.call_tool("list_calendars", {}))
+        lines = self._lines(buf, "list_calendars")
+        self.assertEqual(len(lines), 1)
+        self.assertIn(" failed ", lines[0])
+        self.assertRegex(lines[0], r"in \d+\.\d+s")
+        # the error detail is not echoed into the log line
+        self.assertNotIn("needs_login", lines[0])
+        self.assertNotIn("no session", lines[0])
 
 
 if __name__ == "__main__":

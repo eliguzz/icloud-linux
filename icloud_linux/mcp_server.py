@@ -153,8 +153,8 @@ if FastMCP is not None:
 
     # ----------------------------- Calendar (R) ---------------------------- #
 
-    @_logged
     @mcp.tool()
+    @_logged
     def list_calendars() -> str:
         """List the user's iCloud calendars (read-only).
 
@@ -165,8 +165,8 @@ if FastMCP is not None:
 
         return _run(_client.list_calendars)
 
-    @_logged
     @mcp.tool()
+    @_logged
     def get_agenda(range: str = "today") -> str:
         """Combined view of events and due reminders for a named range (read-only).
 
@@ -183,8 +183,8 @@ if FastMCP is not None:
 
         return _run(_client.get_agenda, range_name=range)
 
-    @_logged
     @mcp.tool()
+    @_logged
     def list_events(
         date_from: str | None = None,
         date_to: str | None = None,
@@ -210,8 +210,8 @@ if FastMCP is not None:
 
     # ----------------------------- Calendar (W) ---------------------------- #
 
-    @_logged
     @mcp.tool()
+    @_logged
     def add_event(
         calendar: str,
         title: str,
@@ -243,8 +243,8 @@ if FastMCP is not None:
             location=location,
         )
 
-    @_logged
     @mcp.tool()
+    @_logged
     def delete_event(guid: str, range: str | None = None) -> str:
         """Delete a calendar event by GUID (writes via CloudKit).
 
@@ -266,8 +266,8 @@ if FastMCP is not None:
 
     # ----------------------------- Reminders (R) --------------------------- #
 
-    @_logged
     @mcp.tool()
+    @_logged
     def list_reminder_lists() -> str:
         """List the user's reminder lists (read-only).
 
@@ -279,8 +279,8 @@ if FastMCP is not None:
 
         return _run(_client.list_reminder_lists)
 
-    @_logged
     @mcp.tool()
+    @_logged
     def get_reminders(
         list_name: str | None = None,
         status: str = "incomplete",
@@ -316,8 +316,8 @@ if FastMCP is not None:
 
     # ----------------------------- Reminders (W) --------------------------- #
 
-    @_logged
     @mcp.tool()
+    @_logged
     def add_reminder(
         title: str,
         list_name: str,
@@ -364,8 +364,8 @@ if FastMCP is not None:
             alarm=alarm,
         )
 
-    @_logged
     @mcp.tool()
+    @_logged
     def update_reminder(
         reminder_id: str,
         title: str | None = None,
@@ -408,8 +408,8 @@ if FastMCP is not None:
             completed=completed,
         )
 
-    @_logged
     @mcp.tool()
+    @_logged
     def get_reminder(reminder_id: str, include_completed: bool = False) -> str:
         """Fetch one reminder with full detail (read-only).
 
@@ -431,8 +431,8 @@ if FastMCP is not None:
             include_completed=include_completed,
         )
 
-    @_logged
     @mcp.tool()
+    @_logged
     def list_subtasks(reminder_id: str, include_completed: bool = False) -> str:
         """List the direct subtasks of a reminder (read-only).
 
@@ -453,8 +453,8 @@ if FastMCP is not None:
             include_completed=include_completed,
         )
 
-    @_logged
     @mcp.tool()
+    @_logged
     def add_recurrence(
         reminder_id: str,
         frequency: str = "daily",
@@ -498,8 +498,8 @@ if FastMCP is not None:
             set_positions=set_positions,
         )
 
-    @_logged
     @mcp.tool()
+    @_logged
     def remove_recurrence(reminder_id: str, rule_id: str) -> str:
         """Detach and delete a recurrence rule from a reminder (writes).
 
@@ -515,8 +515,8 @@ if FastMCP is not None:
             _client.remove_recurrence, reminder_id=reminder_id, rule_id=rule_id
         )
 
-    @_logged
     @mcp.tool()
+    @_logged
     def add_reminder_tag(reminder_id: str, name: str) -> str:
         """Attach a hashtag (tag) to a reminder (writes).
 
@@ -530,8 +530,8 @@ if FastMCP is not None:
 
         return _run(_client.add_tag, reminder_id=reminder_id, name=name)
 
-    @_logged
     @mcp.tool()
+    @_logged
     def remove_reminder_tag(reminder_id: str, name: str) -> str:
         """Remove a hashtag from a reminder, by exact name or id (writes).
 
@@ -545,8 +545,8 @@ if FastMCP is not None:
 
         return _run(_client.remove_tag, reminder_id=reminder_id, name=name)
 
-    @_logged
     @mcp.tool()
+    @_logged
     def complete_reminder(reminder_id: str) -> str:
         """Mark a reminder as completed (writes via CloudKit).
 
@@ -560,8 +560,8 @@ if FastMCP is not None:
 
         return _run(_client.complete_reminder, reminder_id=reminder_id)
 
-    @_logged
     @mcp.tool()
+    @_logged
     def delete_reminder(reminder_id: str) -> str:
         """Delete a reminder (writes via CloudKit).
 
@@ -577,8 +577,8 @@ if FastMCP is not None:
 
     # ------------------------------- Notes (R, gated) ---------------------- #
 
-    @_logged
     @mcp.tool()
+    @_logged
     def notes_list(folder: str | None = None, limit: int = 50) -> str:
         """List Apple Notes summaries (read-only, gated by config).
 
@@ -599,8 +599,8 @@ if FastMCP is not None:
 
         return _run(_client.notes_list, folder=folder, limit=limit)
 
-    @_logged
     @mcp.tool()
+    @_logged
     def notes_get(note_id: str) -> str:
         """Read a single note's text (read-only, gated by config).
 
@@ -620,8 +620,8 @@ if FastMCP is not None:
 
     # ----------------------------- Contacts (R) ---------------------------- #
 
-    @_logged
     @mcp.tool()
+    @_logged
     def list_contacts(
         search: str | None = None,
         limit: int | None = None,
@@ -649,8 +649,8 @@ if FastMCP is not None:
             _client.list_contacts, search=search, limit=limit, sort=sort
         )
 
-    @_logged
     @mcp.tool()
+    @_logged
     def search_contacts(query: str, limit: int = 20) -> str:
         """Search contacts by name substring, case-insensitive (read-only).
 
@@ -664,8 +664,8 @@ if FastMCP is not None:
 
         return _run(_client.search_contacts, query=query, limit=limit)
 
-    @_logged
     @mcp.tool()
+    @_logged
     def get_contact(id_or_name: str) -> str:
         """Fetch one contact by contactId or exact name (read-only).
 
@@ -679,8 +679,8 @@ if FastMCP is not None:
 
         return _run(_client.get_contact, id_or_name=id_or_name)
 
-    @_logged
     @mcp.tool()
+    @_logged
     def me_card() -> str:
         """Return the user's own contact card (read-only).
 
