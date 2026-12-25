@@ -198,7 +198,9 @@ def _cmd_add_reminder(args: argparse.Namespace) -> dict[str, Any]:
 
 def _cmd_get_reminder(args: argparse.Namespace) -> dict[str, Any]:
     session = connect(_resolve_config(args))
-    return get_reminder(session, reminder_id=args.id)
+    return get_reminder(
+        session, reminder_id=args.id, include_completed=args.include_completed
+    )
 
 
 def _cmd_update_reminder(args: argparse.Namespace) -> dict[str, Any]:
@@ -218,7 +220,9 @@ def _cmd_update_reminder(args: argparse.Namespace) -> dict[str, Any]:
 
 def _cmd_subtasks(args: argparse.Namespace) -> dict[str, Any]:
     session = connect(_resolve_config(args))
-    return list_subtasks(session, reminder_id=args.id)
+    return list_subtasks(
+        session, reminder_id=args.id, include_completed=args.include_completed
+    )
 
 
 def _cmd_add_recurrence(args: argparse.Namespace) -> dict[str, Any]:
@@ -443,6 +447,11 @@ def build_parser() -> argparse.ArgumentParser:
         "get-reminder", help="fetch one reminder with full detail"
     )
     p_get_reminder.add_argument("--id", required=True, dest="id", metavar="ID")
+    p_get_reminder.add_argument(
+        "--include-completed",
+        action="store_true",
+        help="include completed subtasks (default: open only)",
+    )
     p_get_reminder.set_defaults(func=_cmd_get_reminder)
 
     p_upd_reminder = sub.add_parser(
@@ -471,6 +480,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_subtasks = sub.add_parser("subtasks", help="list a reminder's subtasks")
     p_subtasks.add_argument("--id", required=True, dest="id", metavar="ID")
+    p_subtasks.add_argument(
+        "--include-completed",
+        action="store_true",
+        help="include completed subtasks (default: open only)",
+    )
     p_subtasks.set_defaults(func=_cmd_subtasks)
 
     p_add_rec = sub.add_parser(

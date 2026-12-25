@@ -302,6 +302,11 @@ class TestGetAgendaRescans(unittest.TestCase):
             def reminders(self, list_id=None):
                 return [_FakeReminder("R1", "due today", due_date=due)]
 
+            def list_reminders(self, list_id=None, include_completed=False,
+                               results_limit=200, *, max_reminders=None,
+                               download_assets=True):
+                return _FakeListResult([_FakeReminder("R1", "due today", due_date=due)])
+
         class FakeAPI:
             calendar = FakeCalendar()
             reminders = FakeReminders()
@@ -344,12 +349,20 @@ class TestPyprojectAndExampleConfig(unittest.TestCase):
         self.assertFalse(data["contacts"]["enabled"])
 
 
+class _FakeListResult:
+    """Stands in for pyicloud's ListRemindersResult."""
+
+    def __init__(self, reminders):
+        self.reminders = list(reminders)
+
+
 class _FakeReminders:
     def __init__(self, reminders=None, lists=None):
         self._reminders = list(reminders or [])
         self._lists = lists if lists is not None else [_FakeList("L1", "Reminders")]
         self.created = []
         self.updated = []
+        self.calls = []
         self.lists_raises = False
         self.reminders_raises = False
 
@@ -362,6 +375,21 @@ class _FakeReminders:
         if self.reminders_raises:
             raise RuntimeError("reminders boom")
         return list(self._reminders)
+
+    def list_reminders(self, list_id=None, include_completed=False,
+                       results_limit=200, *, max_reminders=None,
+                       download_assets=True):
+        self.calls.append({
+            "list_id": list_id,
+            "include_completed": include_completed,
+            "download_assets": download_assets,
+        })
+        items = self._reminders
+        if list_id is not None:
+            items = [r for r in items if r.list_id == list_id]
+        if not include_completed:
+            items = [r for r in items if not r.completed]
+        return _FakeListResult(items)
 
     def create(self, **kw):
         self.created.append(kw)
@@ -379,6 +407,18 @@ class _FakeReminders:
 
     def update(self, r):
         self.updated.append(r)
+
+    def tags_for(self, r):
+        return []
+
+    def recurrence_rules_for(self, r):
+        return []
+
+    def alarms_for(self, r):
+        return []
+
+    def attachments_for(self, r):
+        return []
 
 
 class _FakeCalendar:
@@ -663,6 +703,82 @@ class TestAllDayDropsTime(unittest.TestCase):
                             due="2027-01-05T14:30:00", all_day=True, tz=EST)
         self.assertEqual(r.due_date.hour, 0)
         self.assertEqual(r.due_date.day, 5)
+
+
+class TestScanSkipsCompletedAndAssets(unittest.TestCase):
+    """Open scans never request completed reminders and never download assets."""
+
+    def test_incomplete_scan_omits_completed_and_assets(self):
+        rec = _FakeReminders(reminders=[
+            _FakeReminder("o", "open"),
+            _FakeReminder("d", "done", completed=True),
+        ])
+        out = rem.get_reminders(_FakeAPI(reminders=rec), status="incomplete", tz=EST)
+        self.assertEqual(rec.calls[0]["include_completed"], False)
+        self.assertEqual(rec.calls[0]["download_assets"], False)
+        self.assertEqual([r["id"] for r in out["reminders"]], ["o"])
+
+    def test_completed_and_all_scans_request_completed(self):
+        for status in ("completed", "all"):
+            rec = _FakeReminders(reminders=[
+                _FakeReminder("o", "open"),
+                _FakeReminder("d", "done", completed=True),
+            ])
+            rem.get_reminders(_FakeAPI(reminders=rec), status=status, tz=EST)
+            self.assertEqual(rec.calls[0]["include_completed"], True)
+            self.assertEqual(rec.calls[0]["download_assets"], False)
+
+    def test_single_list_scan_uses_one_list(self):
+        rec = _FakeReminders(
+            reminders=[_FakeReminder("o", "open")],
+            lists=[_FakeList("L1", "Reminders")],
+        )
+        rem.get_reminders(
+            _FakeAPI(reminders=rec), list_name="Reminders",
+            status="incomplete", tz=EST,
+        )
+        self.assertEqual(len(rec.calls), 1)
+        self.assertEqual(rec.calls[0]["list_id"], "L1")
+
+
+class TestSubtasksScanOneList(unittest.TestCase):
+    """get_reminder / list_subtasks scan only the parent's own list."""
+
+    def test_get_reminder_subtasks_only_parent_list(self):
+        parent = _FakeReminder("P", "parent", list_id="L1")
+        child = _FakeReminder("C", "child", list_id="L1", parent="P")
+        other = _FakeReminder("O", "other", list_id="L2", parent="P")
+        rec = _FakeReminders(
+            reminders=[parent, child, other],
+            lists=[_FakeList("L1", "One"), _FakeList("L2", "Two")],
+        )
+        out = rem.get_reminder(_FakeAPI(reminders=rec), reminder_id="P", tz=EST)
+        self.assertEqual([c["list_id"] for c in rec.calls], ["L1"])
+        self.assertEqual([s["id"] for s in out["reminder"]["subtasks"]], ["C"])
+
+    def test_list_subtasks_open_by_default(self):
+        parent = _FakeReminder("P", "parent", list_id="L1")
+        open_child = _FakeReminder("C1", "open", list_id="L1", parent="P")
+        done_child = _FakeReminder("C2", "done", list_id="L1", parent="P",
+                                   completed=True)
+        rec = _FakeReminders(reminders=[parent, open_child, done_child])
+        out = rem.list_subtasks(_FakeAPI(reminders=rec), reminder_id="P", tz=EST)
+        self.assertEqual(rec.calls[0]["include_completed"], False)
+        self.assertEqual(rec.calls[0]["download_assets"], False)
+        self.assertEqual([s["id"] for s in out["subtasks"]], ["C1"])
+
+    def test_list_subtasks_include_completed(self):
+        parent = _FakeReminder("P", "parent", list_id="L1")
+        open_child = _FakeReminder("C1", "open", list_id="L1", parent="P")
+        done_child = _FakeReminder("C2", "done", list_id="L1", parent="P",
+                                   completed=True)
+        rec = _FakeReminders(reminders=[parent, open_child, done_child])
+        out = rem.list_subtasks(
+            _FakeAPI(reminders=rec), reminder_id="P", tz=EST,
+            include_completed=True,
+        )
+        self.assertEqual(rec.calls[0]["include_completed"], True)
+        self.assertEqual(sorted(s["id"] for s in out["subtasks"]), ["C1", "C2"])
 
 
 if __name__ == "__main__":

@@ -65,8 +65,9 @@ with no hosted relay and no iPhone-Shortcut in the loop.
   over-return (the API returns the whole month with an inclusive end date).
 - **Reminders** — list reminder lists; list reminders (filter by list and by
   `incomplete` / `completed` / `all`); create reminders with due date, notes,
-  and priority; complete; delete. Reads and writes go through CloudKit. The slow
-  all-lists scan is served from a local on-disk cache (TTL 30 min).
+  and priority; complete; delete. Reads and writes go through CloudKit. The
+  all-lists scan skips completed reminders and asset downloads, and is served
+  from a local on-disk cache (TTL 30 min).
 - **Agenda** — a combined view of a range's events plus the reminders due in
   that range. Ranges starting today also include tasks overdue from earlier
   days; an all-day task is overdue once its date has passed.

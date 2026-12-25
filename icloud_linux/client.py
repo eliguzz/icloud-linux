@@ -357,17 +357,31 @@ def update_reminder(
     )
 
 
-def get_reminder(session: Session, *, reminder_id: str) -> dict[str, Any]:
-    """Fetch one reminder with full detail (tags, recurrence, alarms, subtasks)."""
+def get_reminder(
+    session: Session, *, reminder_id: str, include_completed: bool = False
+) -> dict[str, Any]:
+    """Fetch one reminder with full detail (tags, recurrence, alarms, subtasks).
+
+    Subtasks come from the parent's own list; open ones by default, or pass
+    `include_completed=True`.
+    """
     return _reminders.get_reminder(
-        session.api, reminder_id=reminder_id, tz=session.tz
+        session.api,
+        reminder_id=reminder_id,
+        tz=session.tz,
+        include_completed=include_completed,
     )
 
 
-def list_subtasks(session: Session, *, reminder_id: str) -> dict[str, Any]:
-    """List the direct subtasks of a reminder."""
+def list_subtasks(
+    session: Session, *, reminder_id: str, include_completed: bool = False
+) -> dict[str, Any]:
+    """List the direct subtasks of a reminder (open ones by default)."""
     return _reminders.list_subtasks(
-        session.api, reminder_id=reminder_id, tz=session.tz
+        session.api,
+        reminder_id=reminder_id,
+        tz=session.tz,
+        include_completed=include_completed,
     )
 
 

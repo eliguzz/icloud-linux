@@ -120,6 +120,32 @@ def _list_id_by_name(api: Any, name: str) -> str | None:
     return None
 
 
+def _scan_reminders(
+    api: Any, list_id: str | None = None, include_completed: bool = False
+) -> list[Any]:
+    """Scan reminders via `list_reminders` without downloading assets.
+
+    `api.reminders.reminders()` is slow on large accounts: it loads every
+    completed reminder and downloads attachments one by one. This helper uses
+    `list_reminders` with `download_assets=False` and a results limit instead.
+    With `list_id` None it scans every list; otherwise just that one list.
+    Deleted reminders are left in for the caller to filter.
+    """
+    list_ids = (
+        [list_id] if list_id is not None else [lst.id for lst in api.reminders.lists()]
+    )
+    out: list[Any] = []
+    for lid in list_ids:
+        res = api.reminders.list_reminders(
+            lid,
+            include_completed=include_completed,
+            results_limit=200,
+            download_assets=False,
+        )
+        out.extend(res.reminders)
+    return out
+
+
 def _refresh_cache(cache: "Cache | None", api: Any, r: Any, tz: ZoneInfo) -> None:
     """Keep the cached all-incomplete scan in sync after an edit.
 
@@ -306,7 +332,9 @@ def get_reminders(
         names = _name_map(api)
         items = [
             r
-            for r in api.reminders.reminders(list_id=lid)
+            for r in _scan_reminders(
+                api, list_id=lid, include_completed=(status != "incomplete")
+            )
             if not getattr(r, "deleted", False)
         ]
         items = _status_filter(items, status)
@@ -337,7 +365,7 @@ def get_reminders(
     names = _name_map(api)
     items = [
         r
-        for r in api.reminders.reminders()
+        for r in _scan_reminders(api, include_completed=(status != "incomplete"))
         if not getattr(r, "deleted", False)
     ]
     items = _status_filter(items, status)
@@ -535,10 +563,15 @@ def update_reminder(
 
 
 def get_reminder(
-    api: Any, *, reminder_id: str, tz: ZoneInfo
+    api: Any, *, reminder_id: str, tz: ZoneInfo, include_completed: bool = False
 ) -> dict[str, Any]:
     """Fetch one reminder with full detail: tags, recurrence, alarms,
-    attachments, early reminders, urgent state, and its subtasks."""
+    attachments, early reminders, urgent state, and its subtasks.
+
+    Subtasks are scanned from the parent's own list only (not every list).
+    Open subtasks are returned by default; pass `include_completed=True` to
+    also include completed ones.
+    """
     r = api.reminders.get(reminder_id)
     if not r:
         raise NotFoundError(f"reminder not found: {reminder_id}")
@@ -546,26 +579,36 @@ def get_reminder(
     out = serialize_reminder(r, tz, names.get(r.list_id), detail=True, svc=api.reminders)
     out["subtasks"] = [
         serialize_reminder(s, tz, names.get(s.list_id))
-        for s in api.reminders.reminders()
+        for s in _scan_reminders(
+            api, list_id=r.list_id, include_completed=include_completed
+        )
         if getattr(s, "parent_reminder_id", None) == reminder_id
         and not getattr(s, "deleted", False)
+        and (include_completed or not s.completed)
     ]
     return {"ok": True, "reminder": out}
 
 
 def list_subtasks(
-    api: Any, *, reminder_id: str, tz: ZoneInfo
+    api: Any, *, reminder_id: str, tz: ZoneInfo, include_completed: bool = False
 ) -> dict[str, Any]:
-    """List the direct subtasks of a reminder."""
+    """List the direct subtasks of a reminder.
+
+    Scans the parent's own list only. Open subtasks are returned by default;
+    pass `include_completed=True` to also include completed ones.
+    """
     parent = api.reminders.get(reminder_id)
     if not parent:
         raise NotFoundError(f"reminder not found: {reminder_id}")
     names = _name_map(api)
     items = [
         s
-        for s in api.reminders.reminders()
+        for s in _scan_reminders(
+            api, list_id=parent.list_id, include_completed=include_completed
+        )
         if getattr(s, "parent_reminder_id", None) == reminder_id
         and not getattr(s, "deleted", False)
+        and (include_completed or not s.completed)
     ]
     return {
         "parent": {"id": reminder_id, "title": parent.title},
