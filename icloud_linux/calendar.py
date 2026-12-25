@@ -60,6 +60,11 @@ def event_start(e: Any, tz: ZoneInfo) -> _dt.datetime | None:
     return dt_from_apple_array(_get(e, "startDate"), _event_tz(e, tz))
 
 
+def event_end(e: Any, tz: ZoneInfo) -> _dt.datetime | None:
+    """Aware end datetime of a raw event, in the event's own zone."""
+    return dt_from_apple_array(_get(e, "endDate"), _event_tz(e, tz))
+
+
 def list_calendars(api: Any) -> list[dict[str, Any]]:
     """Return `[{"title", "guid"}]` for every calendar."""
     out: list[dict[str, Any]] = []
@@ -71,16 +76,21 @@ def list_calendars(api: Any) -> list[dict[str, Any]]:
 def get_events_in_range(
     api: Any, frm: _dt.datetime, to: _dt.datetime, tz: ZoneInfo
 ) -> list[Any]:
-    """Fetch events and re-filter half-open `frm <= start < to`, sorted.
+    """Fetch events and keep those that overlap the half-open `[frm, to)`.
 
-    pyicloud over-returns (whole month, inclusive endDate), so we enforce the
-    window on the client side.
+    pyicloud over-returns (whole month, inclusive endDate), so the window is
+    enforced client-side. An event is included when it starts before `to` AND
+    ends after `frm` — i.e. anything overlapping the window, including events
+    that started before it and span into it — not only events that start in it.
     """
-    res = [
-        e
-        for e in api.calendar.get_events(from_dt=frm, to_dt=to)
-        if (event_start(e, tz) is not None and frm <= event_start(e, tz) < to)
-    ]
+    res = []
+    for e in api.calendar.get_events(from_dt=frm, to_dt=to):
+        s = event_start(e, tz)
+        if s is None:
+            continue
+        en = event_end(e, tz) or s
+        if s < to and en > frm:
+            res.append(e)
     res.sort(key=lambda e: event_start(e, tz) or _dt.datetime.max.replace(tzinfo=tz))
     return res
 

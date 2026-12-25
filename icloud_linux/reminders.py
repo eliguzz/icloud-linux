@@ -240,9 +240,10 @@ def serialize_reminder(
     never inside an all-lists scan.
     """
     raw = str(r.due_date) if r.due_date else None
-    due = reminder_due(raw, tz)
+    all_day = bool(getattr(r, "all_day", False))
+    due = reminder_due(raw, tz, all_day)
     due_time: str | None = None
-    if due["due_local"] and not due["all_day"]:
+    if due["due_local"] and not all_day:
         local = parse_dt(due["due_local"], tz)
         due_time = local.strftime("%H:%M")
     out: dict[str, Any] = {
@@ -253,7 +254,7 @@ def serialize_reminder(
         "due_iso": due["due_iso"],
         "due_local": due["due_local"],
         "due_time": due_time,
-        "all_day": due["all_day"],
+        "all_day": all_day,
         "priority": getattr(r, "priority", 0),
         "flagged": bool(getattr(r, "flagged", False)),
         "parent_reminder_id": getattr(r, "parent_reminder_id", None),
@@ -394,10 +395,15 @@ def add_reminder(
     lid = _list_id_by_name(api, list_name)
     if not lid:
         raise NotFoundError(f"list not found: {list_name}")
+    # Convert a fixed-offset or UTC due into the session IANA zone so the
+    # stored time and its time_zone agree, and so alarm=True works with an
+    # offset string like "2027-01-05T10:00:00-05:00".
     time_zone = None
-    if due is not None and due.tzinfo is not None:
-        key = getattr(due.tzinfo, "key", None)
-        time_zone = key if key and key != "UTC" else None
+    if due is not None:
+        if due.tzinfo is None:
+            due = due.replace(tzinfo=tz)
+        due = due.astimezone(tz)
+        time_zone = getattr(due.tzinfo, "key", None) or None
     r = api.reminders.create(
         list_id=lid,
         title=title,
@@ -479,10 +485,15 @@ def update_reminder(
     if due is not _UNSET:
         if isinstance(due, str) and due.strip().lower() == "none":
             r.due_date = None
+            r.time_zone = None
         else:
-            r.due_date = due if isinstance(due, _dt.datetime) else parse_dt(due, tz)
-            if r.due_date is not None and r.due_date.tzinfo is None:
-                r.due_date = r.due_date.replace(tzinfo=tz)
+            d = due if isinstance(due, _dt.datetime) else parse_dt(due, tz)
+            if d.tzinfo is None:
+                d = d.replace(tzinfo=tz)
+            # convert into the session IANA zone and record it, so the stored
+            # time and time_zone agree (and alarms follow the timed due date)
+            r.due_date = d.astimezone(tz)
+            r.time_zone = getattr(r.due_date.tzinfo, "key", None)
         changed.append("due")
     if priority is not _UNSET:
         r.priority = int(priority)
@@ -500,11 +511,16 @@ def update_reminder(
         raise ValidationError("no fields to update")
     api.reminders.update(r)
     _refresh_cache(cache, api, r, tz)
-    names = _name_map(api)
+    # The write has succeeded; a failure looking up the list name afterwards
+    # must not turn it into an error. Fall back to no list name.
+    try:
+        list_name = _name_map(api).get(r.list_id)
+    except Exception:
+        list_name = None
     return {
         "ok": True,
         "changed": changed,
-        "reminder": serialize_reminder(r, tz, names.get(r.list_id)),
+        "reminder": serialize_reminder(r, tz, list_name),
     }
 
 
@@ -680,26 +696,36 @@ def get_agenda(
 
     tasks: list[dict[str, Any]] = []
     from_cache = False
+    stale = False
     data = None
     if cache:
         if cache.fresh():
             data = cache.read()
             from_cache = True
         else:
-            # cache missing or stale — rescan all lists and refresh the cache
-            data = get_reminders(
-                api, status="incomplete", tz=tz, cache=cache, refresh=True
-            )
+            # cache missing or stale — rescan all lists and refresh the cache.
+            # If the rescan fails, still return whatever old cache exists,
+            # flagged stale, rather than losing the tasks entirely.
+            try:
+                data = get_reminders(
+                    api, status="incomplete", tz=tz, cache=cache, refresh=True
+                )
+            except Exception:
+                data = cache.read()
+                stale = True
     if data and data.get("reminders") is not None:
         for r in data["reminders"]:
-            due = reminder_due(r.get("due_iso") or r.get("due"), tz)
-            if not due["due_local"]:
+            due_local_str = r.get("due_local")
+            if not due_local_str:
                 continue
-            local = parse_dt(due["due_local"], tz)
-            if not (frm <= local < to):
-                continue
+            local = parse_dt(due_local_str, tz)
+            if local >= to:
+                continue  # due after the range
+            all_day = bool(r.get("all_day", False))
             t = dict(r)
-            t["overdue"] = (not due["all_day"]) and (local < now)
+            # overdue from earlier days is included and flagged; all-day tasks
+            # are never overdue
+            t["overdue"] = (not all_day) and (local < now)
             tasks.append(t)
         tasks.sort(key=lambda t: (t.get("all_day", False), t.get("due_local") or ""))
 
@@ -711,4 +737,5 @@ def get_agenda(
         "tasks_due_count": len(tasks),
         "tasks_due": tasks,
         "tasks_from_cache": from_cache,
+        "tasks_stale": stale,
     }

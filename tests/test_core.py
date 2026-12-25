@@ -321,7 +321,9 @@ class TestGetAgendaRescans(unittest.TestCase):
         noon = _dt.datetime.now(EST).replace(hour=12, minute=0, second=0, microsecond=0)
         cache.write({"scope": "all_incomplete", "count": 1,
                      "reminders": [{"id": "R1", "title": "cached",
-                                    "due_iso": noon.isoformat(), "all_day": False}],
+                                    "due_iso": noon.isoformat(),
+                                    "due_local": noon.isoformat(),
+                                    "all_day": False}],
                      "scanned_at": time.time()})
         out = rem.get_agenda(self._api(noon), range_name="today", tz=EST, cache=cache)
         self.assertTrue(out["tasks_from_cache"])
@@ -340,6 +342,234 @@ class TestPyprojectAndExampleConfig(unittest.TestCase):
         with open(os.path.join(ROOT, "examples", "config.example.toml"), "rb") as fh:
             data = tomllib.load(fh)
         self.assertFalse(data["contacts"]["enabled"])
+
+
+class _FakeReminders:
+    def __init__(self, reminders=None, lists=None):
+        self._reminders = list(reminders or [])
+        self._lists = lists if lists is not None else [_FakeList("L1", "Reminders")]
+        self.created = []
+        self.updated = []
+        self.lists_raises = False
+        self.reminders_raises = False
+
+    def lists(self):
+        if self.lists_raises:
+            raise RuntimeError("lists boom")
+        return self._lists
+
+    def reminders(self, list_id=None):
+        if self.reminders_raises:
+            raise RuntimeError("reminders boom")
+        return list(self._reminders)
+
+    def create(self, **kw):
+        self.created.append(kw)
+        return _FakeReminder(
+            kw.get("id", "new"), kw.get("title"), list_id=kw.get("list_id"),
+            due_date=kw.get("due_date"), all_day=kw.get("all_day", False),
+            priority=kw.get("priority", 0), flagged=kw.get("flagged", False),
+        )
+
+    def get(self, rid):
+        for r in self._reminders:
+            if r.id == rid:
+                return r
+        return None
+
+    def update(self, r):
+        self.updated.append(r)
+
+
+class _FakeCalendar:
+    def __init__(self, events=None):
+        self._events = list(events or [])
+
+    def get_calendars(self, as_objs=False):
+        return [{"title": "Work", "guid": "g1"}]
+
+    def get_events(self, from_dt, to_dt):
+        return list(self._events)
+
+    def add_event(self, ev):
+        self.added = ev
+
+
+class _FakeAPI:
+    def __init__(self, reminders=None, calendar=None):
+        self.reminders = reminders if reminders is not None else _FakeReminders()
+        self.calendar = calendar if calendar is not None else _FakeCalendar()
+
+
+def _cached(due_local, all_day=False, title="t", rid="R1"):
+    return {"id": rid, "title": title, "due_local": due_local,
+            "all_day": all_day, "completed": False}
+
+
+class TestDueTimezoneConversion(unittest.TestCase):
+    """Fix 1: fixed-offset/UTC due converts to the session IANA zone; time_zone set."""
+
+    def test_add_reminder_fixed_offset(self):
+        api = _FakeAPI()
+        due = _dt.datetime(2027, 1, 5, 10, 0,
+                           tzinfo=_dt.timezone(_dt.timedelta(hours=-5)))
+        rem.add_reminder(api, list_name="Reminders", title="t", due=due,
+                         notes=None, tz=EST, alarm=True)
+        kw = api.reminders.created[0]
+        self.assertEqual(kw["time_zone"], "America/New_York")
+        self.assertEqual(kw["due_date"].hour, 10)
+        self.assertEqual(kw["due_date"].utcoffset(), _dt.timedelta(hours=-5))
+        self.assertTrue(kw["alarm"])
+
+    def test_add_reminder_utc(self):
+        api = _FakeAPI()
+        due = _dt.datetime(2027, 1, 5, 15, 0, tzinfo=_dt.timezone.utc)
+        rem.add_reminder(api, list_name="Reminders", title="t", due=due,
+                         notes=None, tz=EST)
+        kw = api.reminders.created[0]
+        self.assertEqual(kw["time_zone"], "America/New_York")
+        self.assertEqual(kw["due_date"].hour, 10)  # 15:00 UTC == 10:00 EST
+
+    def test_update_reminder_sets_time_zone(self):
+        r = _FakeReminder("R1", "task")
+        api = _FakeAPI(reminders=_FakeReminders(reminders=[r]))
+        rem.update_reminder(api, reminder_id="R1",
+                            due="2027-01-05T10:00:00-05:00", tz=EST)
+        self.assertEqual(r.time_zone, "America/New_York")
+        self.assertEqual(r.due_date.hour, 10)
+
+
+class TestAllDayFromModel(unittest.TestCase):
+    """Fix 2: all_day comes from the reminder's field, never the hour."""
+
+    def test_all_day_true_from_field(self):
+        r = _FakeReminder("R1", "t", due_date=_dt.datetime(2027, 1, 5, 0, 0,
+                          tzinfo=_dt.timezone.utc), all_day=True)
+        out = rem.serialize_reminder(r, EST, "Reminders")
+        self.assertTrue(out["all_day"])
+
+    def test_midnight_hour_does_not_imply_all_day(self):
+        r = _FakeReminder("R1", "t",
+                          due_date=_dt.datetime(2027, 1, 5, 0, 0, tzinfo=EST),
+                          all_day=False)
+        out = rem.serialize_reminder(r, EST, "Reminders")
+        self.assertFalse(out["all_day"])
+
+    def test_all_day_carried_through_cache_to_agenda(self):
+        cache = Cache(os.path.join(tempfile.mkdtemp(), "c.json"))
+        noon = _dt.datetime.now(EST).replace(hour=12, minute=0, second=0, microsecond=0)
+        cache.write({"scope": "all_incomplete", "count": 1,
+                     "reminders": [_cached(noon.isoformat(), all_day=True, title="allday")],
+                     "scanned_at": time.time()})
+        api = _FakeAPI()
+        out = rem.get_agenda(api, range_name="today", tz=EST, cache=cache)
+        self.assertEqual(out["tasks_due"][0]["all_day"], True)
+        self.assertFalse(out["tasks_due"][0]["overdue"])  # all-day never overdue
+
+
+class TestAllDayKeepsDate(unittest.TestCase):
+    """Fix 3: an all-day reminder keeps its calendar date (Jan 5 stays Jan 5)."""
+
+    def test_jan5_stays_jan5(self):
+        # Apple stores all-day reminders at UTC midnight of the date
+        r = _FakeReminder("R1", "t",
+                          due_date=_dt.datetime(2027, 1, 5, 0, 0,
+                                                tzinfo=_dt.timezone.utc),
+                          all_day=True)
+        out = rem.serialize_reminder(r, EST, "Reminders")
+        self.assertTrue(out["due_local"].startswith("2027-01-05"),
+                        out["due_local"])
+
+
+class TestTimedKeepsTimeAndOverdue(unittest.TestCase):
+    """Fix 4: a timed 7pm reminder keeps its time and can go overdue."""
+
+    def test_keeps_time(self):
+        today = _dt.datetime.now(EST).replace(hour=19, minute=0, second=0, microsecond=0)
+        r = _FakeReminder("R1", "t", due_date=today, all_day=False)
+        out = rem.serialize_reminder(r, EST, "Reminders")
+        self.assertEqual(out["due_time"], "19:00")
+        self.assertFalse(out["all_day"])
+
+    def test_can_go_overdue(self):
+        today_mid = _dt.datetime.now(EST).replace(hour=0, minute=0, second=0, microsecond=0)
+        yesterday_7pm = (today_mid - _dt.timedelta(days=1)).replace(hour=19)
+        cache = Cache(os.path.join(tempfile.mkdtemp(), "c.json"))
+        cache.write({"scope": "all_incomplete", "count": 1,
+                     "reminders": [_cached(yesterday_7pm.isoformat(), title="old")],
+                     "scanned_at": time.time()})
+        out = rem.get_agenda(_FakeAPI(), range_name="today", tz=EST, cache=cache)
+        self.assertTrue(out["tasks_due"][0]["overdue"])
+
+
+class TestAgendaIncludesOverdueEarlierDays(unittest.TestCase):
+    """Fix 5: today's agenda includes incomplete reminders overdue from earlier."""
+
+    def test_overdue_from_yesterday_included(self):
+        today_mid = _dt.datetime.now(EST).replace(hour=0, minute=0, second=0, microsecond=0)
+        yesterday = (today_mid - _dt.timedelta(days=2)).replace(hour=19)
+        cache = Cache(os.path.join(tempfile.mkdtemp(), "c.json"))
+        cache.write({"scope": "all_incomplete", "count": 1,
+                     "reminders": [_cached(yesterday.isoformat(), title="stale task")],
+                     "scanned_at": time.time()})
+        out = rem.get_agenda(_FakeAPI(), range_name="today", tz=EST, cache=cache)
+        self.assertEqual(out["tasks_due_count"], 1)
+        self.assertEqual(out["tasks_due"][0]["title"], "stale task")
+        self.assertTrue(out["tasks_due"][0]["overdue"])
+
+
+class TestEventsOverlapWindow(unittest.TestCase):
+    """Fix 6: events overlapping the window are included, not just those starting in it."""
+
+    def test_spanning_event_included(self):
+        # event 08:00-12:00 spans a 10:00-11:00 window
+        ev = {"guid": "g1", "title": "span", "tz": "America/New_York",
+              "startDate": [0, 2027, 1, 5, 8, 0], "endDate": [0, 2027, 1, 5, 12, 0]}
+        api = _FakeAPI(calendar=_FakeCalendar(events=[ev]))
+        frm = _dt.datetime(2027, 1, 5, 10, 0, tzinfo=EST)
+        to = _dt.datetime(2027, 1, 5, 11, 0, tzinfo=EST)
+        res = cal.get_events_in_range(api, frm, to, EST)
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0]["title"], "span")
+
+    def test_non_overlapping_event_excluded(self):
+        ev = {"guid": "g1", "title": "later", "tz": "America/New_York",
+              "startDate": [0, 2027, 1, 5, 13, 0], "endDate": [0, 2027, 1, 5, 14, 0]}
+        api = _FakeAPI(calendar=_FakeCalendar(events=[ev]))
+        frm = _dt.datetime(2027, 1, 5, 10, 0, tzinfo=EST)
+        to = _dt.datetime(2027, 1, 5, 11, 0, tzinfo=EST)
+        self.assertEqual(cal.get_events_in_range(api, frm, to, EST), [])
+
+
+class TestAgendaRescanFailureStale(unittest.TestCase):
+    """Fix 7: a failed rescan still returns events + old cached reminders, flagged stale."""
+
+    def test_stale_cache_returned_on_rescan_failure(self):
+        today_mid = _dt.datetime.now(EST).replace(hour=12, minute=0, second=0, microsecond=0)
+        cache = Cache(os.path.join(tempfile.mkdtemp(), "c.json"))
+        cache.write({"scope": "all_incomplete", "count": 1,
+                     "reminders": [_cached(today_mid.isoformat(), title="cached task")],
+                     "scanned_at": time.time() - rem.CACHE_TTL - 10})  # stale
+        api = _FakeAPI()
+        api.reminders.lists_raises = True  # rescan's name lookup fails
+        out = rem.get_agenda(api, range_name="today", tz=EST, cache=cache)
+        self.assertTrue(out["tasks_stale"])
+        self.assertFalse(out["tasks_from_cache"])
+        self.assertEqual(out["tasks_due"][0]["title"], "cached task")
+        self.assertIn("events", out)  # events still returned
+
+
+class TestUpdateReminderListLookupFailure(unittest.TestCase):
+    """Fix 8: update_reminder returns success if the list-name lookup fails after the write."""
+
+    def test_success_when_list_lookup_fails(self):
+        r = _FakeReminder("R1", "task")
+        api = _FakeAPI(reminders=_FakeReminders(reminders=[r]))
+        api.reminders.lists_raises = True
+        out = rem.update_reminder(api, reminder_id="R1", title="renamed", tz=EST)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["changed"], ["title"])
+        self.assertIsNone(out["reminder"]["list"])
 
 
 if __name__ == "__main__":

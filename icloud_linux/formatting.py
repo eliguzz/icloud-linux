@@ -149,24 +149,31 @@ def _to_local(raw: str | None, tz: ZoneInfo) -> _dt.datetime | None:
             return None
 
 
-def reminder_due(raw: str | None, tz: ZoneInfo) -> dict[str, Any]:
+def reminder_due(raw: str | None, tz: ZoneInfo, all_day: bool = False) -> dict[str, Any]:
     """Resolve a reminder's raw due timestamp.
 
-    Returns `{"due_iso", "due_local", "all_day"}`. The `all_day` flag is
-    detected from the raw (pre-conversion) value at UTC-midnight (hour==0 and
-    minute==0).
+    Returns `{"due_iso", "due_local", "all_day"}`. The `all_day` flag is taken
+    from the caller (the reminder's own field), never inferred from the hour.
+    Apple stores all-day reminders at UTC midnight of the calendar date, so for
+    an all-day reminder the stored date is kept verbatim instead of being
+    shifted through the session offset (which would move Jan 5 back to Jan 4 in
+    a negative-offset zone). Timed reminders are converted into `tz`.
     """
     if not raw:
         return {"due_iso": None, "due_local": None, "all_day": False}
+    if all_day:
+        try:
+            u = _dt.datetime.fromisoformat(str(raw))
+        except Exception:
+            u = None
+        if u is None:
+            return {"due_iso": str(raw), "due_local": None, "all_day": True}
+        local = u.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+        return {"due_iso": str(raw), "due_local": local.isoformat(), "all_day": True}
     local = _to_local(raw, tz)
     if local is None:
         return {"due_iso": None, "due_local": None, "all_day": False}
-    try:
-        u = _dt.datetime.fromisoformat(str(raw))
-        all_day = (u.hour == 0 and u.minute == 0)
-    except Exception:
-        all_day = False
-    return {"due_iso": str(raw), "due_local": fmt_iso(local), "all_day": all_day}
+    return {"due_iso": str(raw), "due_local": fmt_iso(local), "all_day": False}
 
 
 def is_overdue(
