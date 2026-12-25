@@ -55,6 +55,23 @@ examples/imessage-bridge/
 
 Tested on iOS 27.
 
+### Quick start
+
+1. [Install the Shortcut template](https://www.icloud.com/shortcuts/bd6137b8d0724b85bf1b63cd94bd2fc0).
+2. In its **Run Script Over SSH** action, set **Host** and **User** to your
+   server's, and change **Authentication** from Password to **SSH Key**. Don't
+   use a password: only the key can be restricted to running `imsg-in`.
+3. Copy the public key from that action and add it to `authorized_keys`, as
+   shown under "Server setup".
+4. Run it once by hand and allow the permissions it asks for.
+5. Create an automation for **App → Messages → Is Closed** that runs the
+   Shortcut, with confirmation turned off.
+
+Look through the actions before you run it, since it reads your messages. If
+the link stops working, build it by hand with the steps below.
+
+### Build it by hand
+
 1. **Find Messages**: date in the last 3 hours, sorted by Date, Latest First,
    limit 200.
 2. **Repeat with Each**. Inside it, a **Text** action using Repeat Item
