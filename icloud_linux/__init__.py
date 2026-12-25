@@ -18,18 +18,22 @@ from .client import (
     delete_event,
     delete_reminder,
     get_agenda,
+    get_contact,
     get_reminder,
     get_reminders,
     list_calendars,
+    list_contacts,
     list_events,
     list_reminder_lists,
     list_subtasks,
     login,
     logout,
+    me_card,
     notes_get,
     notes_list,
     remove_recurrence,
     remove_tag,
+    search_contacts,
     update_reminder,
 )
 from .config import Config, load_config
@@ -78,6 +82,11 @@ __all__ = [
     # notes (gated)
     "notes_list",
     "notes_get",
+    # contacts (read-only)
+    "list_contacts",
+    "search_contacts",
+    "get_contact",
+    "me_card",
     # config
     "Config",
     "load_config",

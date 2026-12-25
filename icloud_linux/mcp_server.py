@@ -546,6 +546,73 @@ if FastMCP is not None:
 
         return _run(_client.notes_get, note_id=note_id)
 
+    # ----------------------------- Contacts (R) ---------------------------- #
+
+    @mcp.tool()
+    def list_contacts(
+        search: str | None = None,
+        limit: int | None = None,
+        sort: str = "modified",
+    ) -> str:
+        """List iCloud contacts, optionally filtered by a name substring (read-only).
+
+        Args:
+            search: Case-insensitive substring matched against the contact
+                name. Omit to list everyone.
+            limit: Maximum number of contacts to return.
+            sort: `modified` (default — most recently changed first, which
+                surfaces active contacts over a decade of dormant ones) or
+                `name` (alphabetical).
+
+        Returns JSON `{"total", "matched", "count", "sort", "contacts":
+        [Contact]}` where each Contact is `{"id", "name", "phones", "emails",
+        "company", "modified", "created"}`. Phone numbers are masked by
+        iCloud (e.g. `+124****7343`).
+        """
+        from . import client as _client
+
+        return _run(
+            _client.list_contacts, search=search, limit=limit, sort=sort
+        )
+
+    @mcp.tool()
+    def search_contacts(query: str, limit: int = 20) -> str:
+        """Search contacts by name substring, case-insensitive (read-only).
+
+        Args:
+            query: The name substring to match.
+            limit: Maximum results (default 20).
+
+        Returns the same shape as `list_contacts`, sorted by name.
+        """
+        from . import client as _client
+
+        return _run(_client.search_contacts, query=query, limit=limit)
+
+    @mcp.tool()
+    def get_contact(id_or_name: str) -> str:
+        """Fetch one contact by contactId or exact name (read-only).
+
+        Args:
+            id_or_name: The contact `id` (from `list_contacts`) or its exact
+                name. Not found -> error code `not_found`.
+
+        Returns JSON `{"ok": true, "contact": Contact}`.
+        """
+        from . import client as _client
+
+        return _run(_client.get_contact, id_or_name=id_or_name)
+
+    @mcp.tool()
+    def me_card() -> str:
+        """Return the user's own contact card (read-only).
+
+        Returns JSON `{"first_name", "last_name", "name"}`.
+        """
+        from . import client as _client
+
+        return _run(_client.me_card)
+
 else:  # pragma: no cover - only when the optional `mcp` extra is missing
     mcp = None
 

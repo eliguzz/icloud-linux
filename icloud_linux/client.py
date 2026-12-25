@@ -17,6 +17,7 @@ from typing import Any, Callable, Literal
 from zoneinfo import ZoneInfo
 
 from . import calendar as _calendar
+from . import contacts as _contacts
 from . import notes as _notes
 from . import reminders as _reminders
 from .config import APP_NAME, Config, load_config, resolve_timezone, save_config
@@ -458,3 +459,38 @@ def notes_get(session: Session, *, note_id: str) -> dict[str, Any]:
     return _notes.notes_get(
         session.api, session.config, note_id=note_id, tz=session.tz
     )
+
+
+# --------------------------------------------------------------------------- #
+# Core facade: Contacts (read-only)
+# --------------------------------------------------------------------------- #
+
+
+def list_contacts(
+    session: Session,
+    *,
+    search: str | None = None,
+    limit: int | None = None,
+    sort: str = "modified",
+) -> dict[str, Any]:
+    """List contacts, optionally filtered by a name substring."""
+    return _contacts.list_contacts(
+        session.api, search=search, limit=limit, sort=sort
+    )
+
+
+def search_contacts(
+    session: Session, *, query: str, limit: int = 20
+) -> dict[str, Any]:
+    """Search contacts by name substring (case-insensitive)."""
+    return _contacts.search_contacts(session.api, query=query, limit=limit)
+
+
+def get_contact(session: Session, *, id_or_name: str) -> dict[str, Any]:
+    """Fetch one contact by contactId or exact name."""
+    return _contacts.get_contact(session.api, id_or_name=id_or_name)
+
+
+def me_card(session: Session) -> dict[str, Any]:
+    """Return the user's own contact card."""
+    return _contacts.me_card(session.api)

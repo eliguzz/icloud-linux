@@ -35,18 +35,22 @@ from . import (
     delete_event,
     delete_reminder,
     get_agenda,
+    get_contact,
     get_reminder,
     get_reminders,
     list_calendars,
+    list_contacts,
     list_events,
     list_reminder_lists,
     list_subtasks,
     login,
     logout,
+    me_card,
     notes_get,
     notes_list,
     remove_recurrence,
     remove_tag,
+    search_contacts,
     to_error_dict,
     update_reminder,
 )
@@ -267,6 +271,28 @@ def _cmd_notes_list(args: argparse.Namespace) -> dict[str, Any]:
 def _cmd_notes_get(args: argparse.Namespace) -> dict[str, Any]:
     session = connect(_resolve_config(args))
     return notes_get(session, note_id=args.id)
+
+
+def _cmd_contacts(args: argparse.Namespace) -> dict[str, Any]:
+    session = connect(_resolve_config(args))
+    return list_contacts(
+        session, search=args.search, limit=args.limit, sort=args.sort
+    )
+
+
+def _cmd_search_contacts(args: argparse.Namespace) -> dict[str, Any]:
+    session = connect(_resolve_config(args))
+    return search_contacts(session, query=args.query, limit=args.limit)
+
+
+def _cmd_get_contact(args: argparse.Namespace) -> dict[str, Any]:
+    session = connect(_resolve_config(args))
+    return get_contact(session, id_or_name=args.id)
+
+
+def _cmd_me_card(args: argparse.Namespace) -> dict[str, Any]:
+    session = connect(_resolve_config(args))
+    return me_card(session)
 
 
 # --------------------------------------------------------------------------- #
@@ -511,6 +537,31 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_notes_get.add_argument("--id", required=True, dest="id", metavar="ID")
     p_notes_get.set_defaults(func=_cmd_notes_get)
+
+    # -- contacts (read-only) ---------------------------------------------- #
+    p_contacts = sub.add_parser("contacts", help="list contacts")
+    p_contacts.add_argument("--search", metavar="SUB", default=None)
+    p_contacts.add_argument("--limit", type=int, metavar="N", default=None)
+    p_contacts.add_argument(
+        "--sort", choices=("modified", "name"), default="modified"
+    )
+    p_contacts.set_defaults(func=_cmd_contacts)
+
+    p_search_contacts = sub.add_parser(
+        "search-contacts", help="search contacts by name"
+    )
+    p_search_contacts.add_argument("--query", required=True, metavar="SUB")
+    p_search_contacts.add_argument("--limit", type=int, metavar="N", default=20)
+    p_search_contacts.set_defaults(func=_cmd_search_contacts)
+
+    p_get_contact = sub.add_parser(
+        "get-contact", help="fetch one contact by id or exact name"
+    )
+    p_get_contact.add_argument("--id", required=True, dest="id", metavar="ID")
+    p_get_contact.set_defaults(func=_cmd_get_contact)
+
+    p_me = sub.add_parser("me-card", help="show the user's own contact card")
+    p_me.set_defaults(func=_cmd_me_card)
 
     return parser
 
