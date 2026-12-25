@@ -36,11 +36,13 @@ classifiers = [
 ]
 
 # Core runtime deps. pyicloud (timlaing fork) is the canonical PyPI `pyicloud`,
-# the package that carries CloudKit-backed Reminders + Notes support.
-# tzlocal resolves the system-local timezone. tomllib and zoneinfo are stdlib on
-# 3.11+ (hence requires-python >=3.11), so they aren't listed here.
+# the package that carries CloudKit-backed Reminders + Notes support. The
+# `alarm` option on reminders.create() landed in commit 9ccc023 (date alarms
+# for timed due dates) and is not in the released 2026.12.4, so we pin that
+# commit directly. tzlocal resolves the system-local timezone. tomllib and
+# zoneinfo are stdlib on 3.11+ (hence requires-python >=3.11).
 dependencies = [
-    "pyicloud>=2026.12.4",
+    "pyicloud @ git+https://github.com/timlaing/pyicloud.git@9ccc023f3e6e7c1baf91981a6e55dba9c306881e",
     "tzlocal>=5.0",
 ]
 

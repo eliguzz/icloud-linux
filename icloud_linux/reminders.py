@@ -69,6 +69,24 @@ class Cache:
             c["count"] = len(c["reminders"])
             self.write(c)
 
+    def upsert(self, reminder: dict[str, Any]) -> None:
+        """Replace (or append) one reminder entry in the cached scan.
+
+        Used after an edit that leaves the reminder in the incomplete scope,
+        so the agenda keeps showing it with its updated fields instead of it
+        vanishing until a full refresh. No-op when no cache exists yet — the
+        next full scan will pick the reminder up anyway.
+        """
+        c = self.read()
+        if c is None or c.get("reminders") is None:
+            return
+        rid = reminder.get("id")
+        items = [r for r in c["reminders"] if r.get("id") != rid]
+        items.append(reminder)
+        c["reminders"] = items
+        c["count"] = len(items)
+        self.write(c)
+
 
 def _default_cache_path() -> str:
     xdg = os.environ.get("XDG_CACHE_HOME")
@@ -85,6 +103,23 @@ def _list_id_by_name(api: Any, name: str) -> str | None:
         if lst.title == name:
             return lst.id
     return None
+
+
+def _refresh_cache(cache: "Cache | None", api: Any, r: Any, tz: ZoneInfo) -> None:
+    """Keep the cached all-incomplete scan in sync after an edit.
+
+    A reminder that is still incomplete gets its updated entry upserted back
+    into the cache, so the agenda keeps showing it with the new fields instead
+    of it vanishing until a full refresh. One that has been completed is
+    dropped from the incomplete scope.
+    """
+    if not cache:
+        return
+    if getattr(r, "completed", False):
+        cache.drop(r.id)
+    else:
+        names = _name_map(api)
+        cache.upsert(serialize_reminder(r, tz, names.get(r.list_id)))
 
 
 # Apple wire values for recurrence frequency and one-based weekday numbering
@@ -437,8 +472,7 @@ def update_reminder(
     if not changed:
         raise ValidationError("no fields to update")
     api.reminders.update(r)
-    if cache:
-        cache.drop(reminder_id)
+    _refresh_cache(cache, api, r, tz)
     names = _name_map(api)
     return {
         "ok": True,
@@ -543,8 +577,7 @@ def add_recurrence(
         months_of_the_year=months_of_the_year,
         set_positions=set_positions,
     )
-    if cache:
-        cache.drop(reminder_id)
+    _refresh_cache(cache, api, r, tz)
     return {"ok": True, "rule": _serialize_recurrence_rule(rule)}
 
 
@@ -559,8 +592,7 @@ def remove_recurrence(
     for rule in api.reminders.recurrence_rules_for(r):
         if rule.id == rule_id:
             api.reminders.delete_recurrence_rule(r, rule)
-            if cache:
-                cache.drop(reminder_id)
+            _refresh_cache(cache, api, r, tz)
             return {"ok": True, "removed": rule_id}
     raise NotFoundError(f"recurrence rule not found: {rule_id}")
 
@@ -574,8 +606,7 @@ def add_tag(
     if not r:
         raise NotFoundError(f"reminder not found: {reminder_id}")
     h = api.reminders.create_hashtag(r, name.lstrip("#"))
-    if cache:
-        cache.drop(reminder_id)
+    _refresh_cache(cache, api, r, tz)
     return {"ok": True, "tag": {"id": h.id, "name": h.name}}
 
 
@@ -591,8 +622,7 @@ def remove_tag(
     for h in api.reminders.tags_for(r):
         if h.name == target or h.id == name:
             api.reminders.delete_hashtag(r, h)
-            if cache:
-                cache.drop(reminder_id)
+            _refresh_cache(cache, api, r, tz)
             return {"ok": True, "removed": {"id": h.id, "name": h.name}}
     raise NotFoundError(f"tag not found on reminder: {name}")
 

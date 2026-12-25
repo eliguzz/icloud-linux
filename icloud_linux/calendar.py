@@ -8,6 +8,7 @@ configured tz name rather than a hardcoded one.
 from __future__ import annotations
 
 import datetime as _dt
+import re
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -18,10 +19,40 @@ def _get(e: Any, key: str) -> Any:
     return e.get(key) if isinstance(e, dict) else getattr(e, key, None)
 
 
+_OFFSET_RE = re.compile(r"^([+-])(\d{1,2})(?::?(\d{2}))?$")
+
+
+def _parse_tz_name(name: str) -> ZoneInfo | _dt.timezone | None:
+    """Resolve an event tz string to a tzinfo.
+
+    Handles IANA names (`America/New_York`) and fixed-offset strings written
+    by `add_event` for non-IANA zones (`UTC-05:00`, `-05:00`, `+05:30`).
+    Returns None when the string is neither, so the caller can fall back.
+    """
+    if not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except Exception:
+        pass
+    s = name.strip()
+    if s.upper().startswith("UTC"):
+        s = s[3:]
+    m = _OFFSET_RE.match(s)
+    if m:
+        sign = 1 if m.group(1) == "+" else -1
+        delta = _dt.timedelta(hours=int(m.group(2)), minutes=int(m.group(3) or 0))
+        return _dt.timezone(sign * delta)
+    return None
+
+
 def _event_tz(e: Any, default: ZoneInfo) -> ZoneInfo:
-    """The event's own IANA zone when present, else the session default."""
+    """The event's own zone when present and parseable, else the session default."""
     name = _get(e, "tz")
-    return ZoneInfo(name) if name else default
+    if not name:
+        return default
+    tz = _parse_tz_name(name)
+    return tz if tz is not None else default
 
 
 def event_start(e: Any, tz: ZoneInfo) -> _dt.datetime | None:
