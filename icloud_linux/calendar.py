@@ -136,13 +136,16 @@ def add_event(
     # EventObject expects naive wall-clock times plus an IANA tz string.
     # Derive the event's zone from the start datetime's own tzinfo (the
     # session tz may differ — e.g. a UTC server — and would shift the event),
-    # then strip the offset before passing the wall-clock components.
+    # then express BOTH start and end in that zone before stripping the
+    # offset. Converting end into start's zone matters when the two arrive
+    # with different UTC offsets: stripping each independently would label
+    # end's wall-clock time with start's zone and save the wrong instant.
     start_tz = start.tzinfo or tz
     ev = EventObject(
         pguid=guid,
         title=title,
-        start_date=start.replace(tzinfo=None),
-        end_date=end.replace(tzinfo=None),
+        start_date=start.astimezone(start_tz).replace(tzinfo=None),
+        end_date=end.astimezone(start_tz).replace(tzinfo=None),
         tz=str(getattr(start_tz, "key", start_tz)),
         location=location or "",
     )

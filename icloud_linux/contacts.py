@@ -5,10 +5,12 @@ every contact as a dict) and `me` (the user's own card) — no server-side
 search, groups, or folders. So filtering, sorting, and limiting happen here,
 client-side, over the full list.
 
-Phone numbers come back masked by iCloud (e.g. `+124****7343`); that is an
-upstream limitation, not something this layer can unmask. Recency is available
-via `dateModified`, which is the lever for surfacing active contacts over a
-decade of dormant ones.
+Phone numbers may appear masked (e.g. `+124****7343`). That masking is applied
+downstream by the calling agent (Hermes masks numbers in exactly that format),
+not by iCloud — other apps reading the same contact see the full number. This
+layer returns what iCloud gives it verbatim. Recency is available via
+`dateModified`, which is the lever for surfacing active contacts over a decade
+of dormant ones.
 """
 
 from __future__ import annotations
@@ -17,11 +19,27 @@ from typing import Any
 
 from .formatting import NotFoundError
 
+# iCloud stores a business contact's name under one of these keys depending on
+# how the card was created; take the first present.
+_COMPANY_KEYS = ("organization", "company", "organizationName", "companyName")
+
+
+def _company(c: Any) -> str | None:
+    for k in _COMPANY_KEYS:
+        v = c.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return None
+
 
 def _name(c: Any) -> str:
     first = (c.get("firstName") or "").strip()
     last = (c.get("lastName") or "").strip()
-    return " ".join(x for x in (first, last) if x) or "(no name)"
+    name = " ".join(x for x in (first, last) if x)
+    if name:
+        return name
+    comp = _company(c)
+    return comp or "(no name)"
 
 
 def _phones(c: Any) -> list[str]:
@@ -48,6 +66,7 @@ def serialize_contact(c: Any) -> dict[str, Any]:
         "phones": _phones(c),
         "emails": _emails(c),
         "company": bool(c.get("isCompany")),
+        "company_name": _company(c),
         "modified": c.get("dateModified"),
         "created": c.get("dateCreated"),
     }
@@ -73,7 +92,11 @@ def list_contacts(
     total = len(items)
     if search:
         q = search.casefold()
-        items = [c for c in items if q in _name(c).casefold()]
+        items = [
+            c
+            for c in items
+            if q in _name(c).casefold() or q in (_company(c) or "").casefold()
+        ]
     if sort == "name":
         items.sort(key=lambda c: _name(c).casefold())
     else:
@@ -98,7 +121,12 @@ def search_contacts(api: Any, *, query: str, limit: int = 20) -> dict[str, Any]:
 def get_contact(api: Any, *, id_or_name: str) -> dict[str, Any]:
     """Fetch one contact by contactId or exact name."""
     for c in _fetch(api):
-        if c.get("contactId") == id_or_name or _name(c).casefold() == id_or_name.casefold():
+        comp = (_company(c) or "").casefold()
+        if (
+            c.get("contactId") == id_or_name
+            or _name(c).casefold() == id_or_name.casefold()
+            or comp == id_or_name.casefold()
+        ):
             return {"ok": True, "contact": serialize_contact(c)}
     raise NotFoundError(f"contact not found: {id_or_name}")
 

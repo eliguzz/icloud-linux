@@ -23,6 +23,7 @@ from . import reminders as _reminders
 from .config import APP_NAME, Config, load_config, resolve_timezone, save_config
 from .formatting import (
     AuthError,
+    ContactsDisabledError,
     Legacy2SAError,
     NeedsLoginError,
     parse_dt,
@@ -462,8 +463,15 @@ def notes_get(session: Session, *, note_id: str) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- #
-# Core facade: Contacts (read-only)
+# Core facade: Contacts (read-only, gated off by default like Notes)
 # --------------------------------------------------------------------------- #
+
+
+def _guard_contacts(session: Session) -> None:
+    if not session.config.contacts_enabled:
+        raise ContactsDisabledError(
+            "contacts are disabled; set [contacts].enabled = true in the config"
+        )
 
 
 def list_contacts(
@@ -474,6 +482,7 @@ def list_contacts(
     sort: str = "modified",
 ) -> dict[str, Any]:
     """List contacts, optionally filtered by a name substring."""
+    _guard_contacts(session)
     return _contacts.list_contacts(
         session.api, search=search, limit=limit, sort=sort
     )
@@ -483,14 +492,17 @@ def search_contacts(
     session: Session, *, query: str, limit: int = 20
 ) -> dict[str, Any]:
     """Search contacts by name substring (case-insensitive)."""
+    _guard_contacts(session)
     return _contacts.search_contacts(session.api, query=query, limit=limit)
 
 
 def get_contact(session: Session, *, id_or_name: str) -> dict[str, Any]:
     """Fetch one contact by contactId or exact name."""
+    _guard_contacts(session)
     return _contacts.get_contact(session.api, id_or_name=id_or_name)
 
 
 def me_card(session: Session) -> dict[str, Any]:
     """Return the user's own contact card."""
+    _guard_contacts(session)
     return _contacts.me_card(session.api)

@@ -24,8 +24,10 @@ APP_NAME = "icloud-linux"
 class Config:
     """Immutable configuration.
 
-    A `timezone` of None or empty means the system-local timezone. Notes are off
-    by default, and an empty folder allowlist denies everything.
+    A `timezone` of None or empty means the system-local timezone. Notes are
+    off by default, and an empty folder allowlist denies everything. Contacts
+    are off by default too. `path` records which file the config was loaded
+    from, so a write goes back to that same file rather than the default.
     """
 
     apple_id: str | None = None
@@ -34,6 +36,8 @@ class Config:
     keyring: bool = False
     notes_enabled: bool = False
     notes_allowed_folders: list[str] = field(default_factory=list)
+    contacts_enabled: bool = False
+    path: str | None = None
 
     def __post_init__(self) -> None:
         if not self.session_dir:
@@ -75,7 +79,7 @@ def load_config(path: str | None = None) -> Config:
     """
     p = path or config_path()
     if not os.path.exists(p):
-        return Config()
+        return Config(path=p)
     try:
         with open(p, "rb") as fh:
             data = tomllib.load(fh)
@@ -83,6 +87,7 @@ def load_config(path: str | None = None) -> Config:
         raise ConfigError(f"failed to parse config {p}: {exc}") from exc
 
     notes = data.get("notes", {}) or {}
+    contacts = data.get("contacts", {}) or {}
     tz = data.get("timezone")
     return Config(
         apple_id=data.get("apple_id"),
@@ -91,6 +96,8 @@ def load_config(path: str | None = None) -> Config:
         keyring=bool(data.get("keyring", False)),
         notes_enabled=bool(notes.get("enabled", False)),
         notes_allowed_folders=list(notes.get("allowed_folders", []) or []),
+        contacts_enabled=bool(contacts.get("enabled", False)),
+        path=p,
     )
 
 
@@ -103,8 +110,12 @@ def _toml_list(items: list[str]) -> str:
 
 
 def save_config(cfg: Config, path: str | None = None) -> None:
-    """Write the config (chmod 0600). Never writes a password field."""
-    p = path or config_path()
+    """Write the config (chmod 0600). Never writes a password field.
+
+    Writes to `path` if given, else the file the config was loaded from
+    (`cfg.path`), else the default location — so `--config` round-trips.
+    """
+    p = path or cfg.path or config_path()
     os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
     lines: list[str] = []
     if cfg.apple_id:
@@ -116,6 +127,9 @@ def save_config(cfg: Config, path: str | None = None) -> None:
     lines.append("[notes]")
     lines.append(f"enabled = {'true' if cfg.notes_enabled else 'false'}")
     lines.append(f"allowed_folders = {_toml_list(cfg.notes_allowed_folders)}")
+    lines.append("")
+    lines.append("[contacts]")
+    lines.append(f"enabled = {'true' if cfg.contacts_enabled else 'false'}")
     lines.append("")
     with open(p, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines))

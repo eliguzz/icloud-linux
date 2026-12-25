@@ -53,6 +53,10 @@ class NotesFolderNotAllowedError(ICloudLinuxError):
     code = "notes_folder_forbidden"
 
 
+class ContactsDisabledError(ICloudLinuxError):
+    code = "contacts_disabled"
+
+
 class ConfigError(ICloudLinuxError):
     code = "config"
 

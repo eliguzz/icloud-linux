@@ -40,6 +40,7 @@ from .config import Config, load_config
 from .formatting import (
     AuthError,
     ConfigError,
+    ContactsDisabledError,
     ICloudLinuxError,
     Legacy2SAError,
     NeedsLoginError,
@@ -98,6 +99,7 @@ __all__ = [
     "NotFoundError",
     "NotesDisabledError",
     "NotesFolderNotAllowedError",
+    "ContactsDisabledError",
     "ConfigError",
     "ValidationError",
     "to_error_dict",

@@ -560,9 +560,14 @@ def add_recurrence(
         dow = []
         for d in days_of_week:
             if isinstance(d, str):
-                n = _DOW_TO_WIRE.get(d.strip().lower()[:3])
+                key = d.strip().lower()[:3]
+                n = _DOW_TO_WIRE.get(key)
                 if n is None:
-                    raise ValidationError(f"unknown weekday {d!r}")
+                    # accept numeric strings too ("1".."7"), not just names
+                    try:
+                        n = int(d.strip())
+                    except ValueError:
+                        raise ValidationError(f"unknown weekday {d!r}")
             else:
                 n = int(d)
             dow.append(RecurrenceDayOfWeek(day_of_the_week=n, week_number=0))

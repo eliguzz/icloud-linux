@@ -1,7 +1,7 @@
 ---
 name: icloud
-description: Read/write the user's iCloud Calendar and Reminders, read their Apple Notes, and show a combined daily agenda on Linux via the `icloud-linux` CLI (pyicloud/CloudKit, no Mac needed). Use it when the user asks about their schedule, wants to list/add/complete/reschedule reminders or events, asks what's due or overdue, asks for "my agenda" or "what's on today", or wants to read a note.
-when_to_use: "what's on my calendar", "what's my agenda today", "remind me to…", "add a reminder", "what reminders do I have", "mark that reminder done", "schedule a meeting", "delete that event", "is anything overdue", "read my note about…"
+description: Read/write the user's iCloud Calendar and Reminders, read their Apple Notes and Contacts, and show a combined daily agenda on Linux via the `icloud-linux` CLI (pyicloud/CloudKit, no Mac needed). Use it when the user asks about their schedule, wants to list/add/edit/complete/reschedule reminders or events, asks what's due or overdue, asks for "my agenda" or "what's on today", wants to read a note, or asks about a contact.
+when_to_use: "what's on my calendar", "what's my agenda today", "remind me to…", "add a reminder", "what reminders do I have", "mark that reminder done", "schedule a meeting", "delete that event", "is anything overdue", "read my note about…", "who is Josh", "find my contact for…"
 allowed-tools: Bash
 argument-hint: "[agenda|reminders|events|notes] [args]"
 ---
@@ -89,17 +89,40 @@ icloud-linux reminders --refresh                  # fresh scan, skip the cache
 
 icloud-linux add-reminder --list "Personal" --title "Call the dentist" --due 2026-06-17T09:00:00
 icloud-linux add-reminder --list "Personal" --title "Renew passport" --priority 5 --notes "form DS-82"
+icloud-linux add-reminder --list "Personal" --title "Pay rent" --due 2026-07-01T09:00:00 --flagged --alarm
+icloud-linux add-reminder --list "Personal" --title "Draft outline" --parent <reminder_id>   # subtask
 
+icloud-linux get-reminder --id <reminder_id>          # full detail: tags, recurrence, alarms, subtasks
+icloud-linux update-reminder --id <reminder_id> --title "New title" --priority 1
+icloud-linux update-reminder --id <reminder_id> --due 2026-07-02T09:00:00   # or --due none to clear
 icloud-linux complete-reminder --id <reminder_id>
 icloud-linux delete-reminder --id <reminder_id>   # confirm with the user first
+
+icloud-linux subtasks --id <reminder_id>            # list a reminder's direct subtasks
+icloud-linux add-recurrence --id <reminder_id> --frequency weekly --days-of-week mon,wed,fri
+icloud-linux remove-recurrence --id <reminder_id> --rule <rule_id>
+icloud-linux add-tag --id <reminder_id> --name errand
+icloud-linux remove-tag --id <reminder_id> --name errand
 ```
 - `reminders` — "what do I need to do", "what's on my Work list". Scope it to a
   list unless they really want everything.
 - `add-reminder` — "remind me to…". Resolve `--list` against `icloud-linux lists`.
-  `--priority` is one of `0`, `1`, `5`, `9` (0 none, 9 high).
+  `--priority` is one of `0`, `1`, `5`, `9` (0 none, 1 high "!!!", 5 medium "!!", 9 low "!").
+  `--flagged` flags it, `--all-day` makes the due date all-day, `--parent <id>`
+  makes it a subtask, `--alarm` adds a date alert at the due time.
+- `get-reminder` — full detail on one reminder (tags, recurrence rules, alarms,
+  attachments, subtasks). Use before editing or to report everything about it.
+- `update-reminder` — change title/notes/due/priority/flag/all-day/completed on
+  an existing reminder. Omitted fields are left alone; `--due none` clears the
+  due date.
 - `complete-reminder` — "mark X done", "I finished X".
 - `delete-reminder` — "remove reminder X". Confirm first; deleting isn't the
   same as completing.
+- `subtasks` — list the direct children of a reminder.
+- `add-recurrence` / `remove-recurrence` — make a reminder repeat. `--frequency`
+  is daily/weekly/monthly/yearly/hourly; `--days-of-week` takes names
+  (mon,wed,fri) or one-based ints (1 Sun … 7 Sat); `--count N` caps occurrences.
+- `add-tag` / `remove-tag` — attach or remove a hashtag on a reminder.
 
 ### Calendar
 
@@ -133,6 +156,21 @@ Only when the user explicitly asks to read a note. Notes are read-only and off
 by default. If you get `error.code` `notes_disabled` or `notes_folder_forbidden`,
 tell the user that notes (or that folder) aren't enabled in their config; don't
 try to get around it. Never create, edit, or delete a note.
+
+### Contacts (read-only, usually off)
+
+```bash
+icloud-linux contacts                              # all, most-recently-modified first
+icloud-linux contacts --search "Josh" --limit 20   # filter by name or company
+icloud-linux contacts --sort name                  # alphabetical
+icloud-linux get-contact --id-or-name "Josh"       # one contact by id, name, or company
+icloud-linux me-card                               # the user's own card
+```
+Only when the user asks about a person or their contacts. Contacts are
+read-only and off by default; if you get `error.code` `contacts_disabled`, tell
+the user contacts aren't enabled in their config. Search matches name *or*
+company, so a business contact is findable by its company name. Never create,
+edit, or delete a contact.
 
 ## Reading the output
 

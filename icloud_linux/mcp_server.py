@@ -395,7 +395,7 @@ if FastMCP is not None:
         frequency: str = "daily",
         interval: int = 1,
         occurrence_count: int = 0,
-        days_of_week: list[str] | None = None,
+        days_of_week: list[str] | list[int] | None = None,
         days_of_the_month: list[int] | None = None,
         weeks_of_the_year: list[int] | None = None,
         months_of_the_year: list[int] | None = None,
@@ -410,8 +410,8 @@ if FastMCP is not None:
             interval: Repeat every N periods (default 1).
             occurrence_count: Stop after N occurrences; `0` (default) means
                 open-ended.
-            days_of_week: For weekly rules, e.g. `["mon", "wed", "fri"]` or
-                one-based ints (1 Sunday ... 7 Saturday).
+            days_of_week: For weekly rules, names (`["mon", "wed", "fri"]`) or
+                one-based ints/numeric strings (1 Sunday ... 7 Saturday).
             days_of_the_month: For monthly rules, e.g. `[1, 15]`.
             weeks_of_the_year / months_of_the_year / set_positions: Narrower
                 selectors per Apple's rule model.

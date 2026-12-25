@@ -182,9 +182,16 @@ value is interpreted in the configured timezone.
 |---|---|
 | `icloud-linux lists` | List reminder lists as `{title, id}`. |
 | `icloud-linux reminders [--list NAME] [--status incomplete\|completed\|all] [--limit N] [--refresh]` | List reminders. The all-lists scan is cached; `--refresh` bypasses the cache. |
-| `icloud-linux add-reminder --list NAME --title T [--due ISO] [--notes S] [--priority {0,1,5,9}]` | Create a reminder (priority: 0 none, 1 high "!!!", 5 medium "!!", 9 low "!"). |
+| `icloud-linux add-reminder --list NAME --title T [--due ISO] [--notes S] [--priority {0,1,5,9}] [--flagged] [--all-day] [--parent ID] [--alarm]` | Create a reminder (priority: 0 none, 1 high "!!!", 5 medium "!!", 9 low "!"). `--parent` makes it a subtask; `--alarm` adds a date alert at the due time. |
+| `icloud-linux get-reminder --id ID` | Full detail on one reminder: tags, recurrence rules, alarms, attachments, subtasks. |
+| `icloud-linux update-reminder --id ID [--title T] [--notes S] [--due ISO\|none] [--priority {0,1,5,9}] [--flagged\|--no-flagged] [--all-day\|--no-all-day] [--completed\|--no-completed]` | Patch fields on a reminder; omitted fields are left alone, `--due none` clears the due date. |
 | `icloud-linux complete-reminder --id ID` | Mark a reminder complete. |
 | `icloud-linux delete-reminder --id ID` | Delete (soft-delete) a reminder. |
+| `icloud-linux subtasks --id ID` | List a reminder's direct subtasks. |
+| `icloud-linux add-recurrence --id ID --frequency daily\|weekly\|monthly\|yearly\|hourly [--interval N] [--count N] [--days-of-week mon,wed,fri] [--days-of-month 1,15]` | Attach a recurrence rule. `--days-of-week` takes names or one-based ints (1 Sun … 7 Sat). |
+| `icloud-linux remove-recurrence --id ID --rule RULE_ID` | Detach and delete a recurrence rule. |
+| `icloud-linux add-tag --id ID --name NAME` | Attach a hashtag to a reminder. |
+| `icloud-linux remove-tag --id ID --name NAME` | Remove a hashtag (by name or id). |
 
 ### Agenda
 
@@ -198,6 +205,17 @@ value is interpreted in the configured timezone.
 |---|---|
 | `icloud-linux notes-list [--folder NAME] [--limit N]` | List note summaries from allowed folders only. |
 | `icloud-linux notes-get --id ID` | Read a note's text (allowlist-enforced; locked notes return no text). |
+
+### Contacts (read-only, opt-in)
+
+| Command | Description |
+|---|---|
+| `icloud-linux contacts [--search S] [--limit N] [--sort modified\|name]` | List contacts, most-recently-modified first by default. `--search` matches name or company. |
+| `icloud-linux get-contact --id-or-name X` | Fetch one contact by contactId, exact name, or company name. |
+| `icloud-linux me-card` | The user's own contact card. |
+
+Contacts are off by default like Notes; enable with `[contacts].enabled = true`
+in the config. Business contacts are findable by company name.
 
 > **Note on date input.** Due dates and event times are ISO-8601. A naive
 > datetime is interpreted in your configured timezone for output, but be aware
