@@ -292,8 +292,8 @@ if FastMCP is not None:
                 Pass a tz-aware/explicit time when the hour matters: a
                 naive/midnight value is treated as an all-day due date.
             notes: Optional note/description body.
-            priority: One of `0` (none), `1` (low), `5` (medium),
-                `9` (high).
+            priority: One of `0` (none), `1` (high, "!!!"), `5` (medium,
+                "!!"), `9` (low, "!").
             flagged: Flag the reminder (shows in the Flagged smart list).
             all_day: Treat the due date as all-day.
             parent_reminder_id: Create as a subtask of this reminder id.

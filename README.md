@@ -182,7 +182,7 @@ value is interpreted in the configured timezone.
 |---|---|
 | `icloud-linux lists` | List reminder lists as `{title, id}`. |
 | `icloud-linux reminders [--list NAME] [--status incomplete\|completed\|all] [--limit N] [--refresh]` | List reminders. The all-lists scan is cached; `--refresh` bypasses the cache. |
-| `icloud-linux add-reminder --list NAME --title T [--due ISO] [--notes S] [--priority {0,1,5,9}]` | Create a reminder (priority: 0 none, 1 low, 5 medium, 9 high). |
+| `icloud-linux add-reminder --list NAME --title T [--due ISO] [--notes S] [--priority {0,1,5,9}]` | Create a reminder (priority: 0 none, 1 high "!!!", 5 medium "!!", 9 low "!"). |
 | `icloud-linux complete-reminder --id ID` | Mark a reminder complete. |
 | `icloud-linux delete-reminder --id ID` | Delete (soft-delete) a reminder. |
 
