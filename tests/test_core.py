@@ -572,5 +572,98 @@ class TestUpdateReminderListLookupFailure(unittest.TestCase):
         self.assertIsNone(out["reminder"]["list"])
 
 
+class TestZeroLengthEventsIncluded(unittest.TestCase):
+    """Fix 1: zero-length/all-day events with start inside the window are included."""
+
+    def _ev(self, y, m, d, h):
+        return {"guid": "g", "title": "z", "tz": "America/New_York",
+                "startDate": [0, y, m, d, h, 0], "endDate": [0, y, m, d, h, 0]}
+
+    def test_zero_length_inside_window_included(self):
+        api = _FakeAPI(calendar=_FakeCalendar(events=[self._ev(2027, 1, 5, 10)]))
+        frm = _dt.datetime(2027, 1, 5, 9, 0, tzinfo=EST)
+        to = _dt.datetime(2027, 1, 5, 11, 0, tzinfo=EST)
+        self.assertEqual(len(cal.get_events_in_range(api, frm, to, EST)), 1)
+
+    def test_zero_length_at_window_start_included(self):
+        api = _FakeAPI(calendar=_FakeCalendar(events=[self._ev(2027, 1, 5, 10)]))
+        frm = _dt.datetime(2027, 1, 5, 10, 0, tzinfo=EST)  # start == frm
+        to = _dt.datetime(2027, 1, 5, 11, 0, tzinfo=EST)
+        self.assertEqual(len(cal.get_events_in_range(api, frm, to, EST)), 1)
+
+    def test_zero_length_outside_window_excluded(self):
+        api = _FakeAPI(calendar=_FakeCalendar(events=[self._ev(2027, 1, 5, 13)]))
+        frm = _dt.datetime(2027, 1, 5, 10, 0, tzinfo=EST)
+        to = _dt.datetime(2027, 1, 5, 11, 0, tzinfo=EST)
+        self.assertEqual(cal.get_events_in_range(api, frm, to, EST), [])
+
+
+class TestAgendaTomorrowOnlyOwnDay(unittest.TestCase):
+    """Fix 2: tomorrow holds only tomorrow's tasks; today pulls in earlier overdue."""
+
+    def _cache(self, *entries):
+        cache = Cache(os.path.join(tempfile.mkdtemp(), "c.json"))
+        cache.write({"scope": "all_incomplete", "count": len(entries),
+                     "reminders": list(entries), "scanned_at": time.time()})
+        return cache
+
+    def test_tomorrow_excludes_earlier_overdue(self):
+        today_mid = _dt.datetime.now(EST).replace(hour=0, minute=0, second=0, microsecond=0)
+        yesterday = (today_mid - _dt.timedelta(days=1)).isoformat()
+        tomorrow = (today_mid + _dt.timedelta(days=1)).isoformat()
+        cache = self._cache(_cached(yesterday, title="old"), _cached(tomorrow, title="tomorrow task"))
+        out = rem.get_agenda(_FakeAPI(), range_name="tomorrow", tz=EST, cache=cache)
+        self.assertEqual([t["title"] for t in out["tasks_due"]], ["tomorrow task"])
+
+    def test_today_includes_earlier_overdue(self):
+        today_mid = _dt.datetime.now(EST).replace(hour=0, minute=0, second=0, microsecond=0)
+        yesterday = (today_mid - _dt.timedelta(days=1)).isoformat()
+        cache = self._cache(_cached(yesterday, title="old"))
+        out = rem.get_agenda(_FakeAPI(), range_name="today", tz=EST, cache=cache)
+        self.assertEqual(out["tasks_due_count"], 1)
+        self.assertTrue(out["tasks_due"][0]["overdue"])
+
+
+class TestAllDayOverdueByDate(unittest.TestCase):
+    """Fix 3: an all-day task is overdue when its date is before today, not on it."""
+
+    def test_all_day_overdue_when_past_and_not_when_today(self):
+        today_mid = _dt.datetime.now(EST).replace(hour=0, minute=0, second=0, microsecond=0)
+        yesterday = (today_mid - _dt.timedelta(days=1)).isoformat()
+        today = today_mid.isoformat()
+        cache = Cache(os.path.join(tempfile.mkdtemp(), "c.json"))
+        cache.write({"scope": "all_incomplete", "count": 2,
+                     "reminders": [_cached(yesterday, all_day=True, title="past"),
+                                   _cached(today, all_day=True, title="today")],
+                     "scanned_at": time.time()})
+        out = rem.get_agenda(_FakeAPI(), range_name="today", tz=EST, cache=cache)
+        by_title = {t["title"]: t["overdue"] for t in out["tasks_due"]}
+        self.assertTrue(by_title["past"])
+        self.assertFalse(by_title["today"])
+
+
+class TestAllDayDropsTime(unittest.TestCase):
+    """Fix 4: all-day reminders drop the time of day before saving."""
+
+    def test_add_reminder_all_day_drops_time(self):
+        api = _FakeAPI()
+        due = _dt.datetime(2027, 1, 5, 14, 30, tzinfo=EST)
+        rem.add_reminder(api, list_name="Reminders", title="t", due=due,
+                         notes=None, all_day=True, tz=EST)
+        kw = api.reminders.created[0]
+        self.assertEqual(kw["due_date"].hour, 0)
+        self.assertEqual(kw["due_date"].minute, 0)
+        self.assertEqual(kw["due_date"].day, 5)
+        self.assertEqual(kw["time_zone"], "America/New_York")
+
+    def test_update_reminder_all_day_drops_time(self):
+        r = _FakeReminder("R1", "task")
+        api = _FakeAPI(reminders=_FakeReminders(reminders=[r]))
+        rem.update_reminder(api, reminder_id="R1",
+                            due="2027-01-05T14:30:00", all_day=True, tz=EST)
+        self.assertEqual(r.due_date.hour, 0)
+        self.assertEqual(r.due_date.day, 5)
+
+
 if __name__ == "__main__":
     unittest.main()

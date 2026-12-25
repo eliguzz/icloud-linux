@@ -89,7 +89,12 @@ def get_events_in_range(
         if s is None:
             continue
         en = event_end(e, tz) or s
-        if s < to and en > frm:
+        if s == en:
+            # zero-length / all-day event: include when its start is inside
+            # the window (the half-open overlap test would drop it)
+            if frm <= s < to:
+                res.append(e)
+        elif s < to and en > frm:
             res.append(e)
     res.sort(key=lambda e: event_start(e, tz) or _dt.datetime.max.replace(tzinfo=tz))
     return res

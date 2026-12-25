@@ -68,7 +68,8 @@ with no hosted relay and no iPhone-Shortcut in the loop.
   and priority; complete; delete. Reads and writes go through CloudKit. The slow
   all-lists scan is served from a local on-disk cache (TTL 30 min).
 - **Agenda** — a combined view of a range's events plus the reminders due in
-  that range, with overdue suppression for all-day tasks.
+  that range. Ranges starting today also include tasks overdue from earlier
+  days; an all-day task is overdue once its date has passed.
 - **Notes (read-only, opt-in)** — list note summaries and read note text,
   gated behind a config flag and a folder allowlist that denies by default.
 - **Timezone-aware** — interprets and emits local times using your configured
@@ -197,7 +198,7 @@ value is interpreted in the configured timezone.
 
 | Command | Description |
 |---|---|
-| `icloud-linux agenda [--range today\|tomorrow\|week\|month]` | Combined events + due reminders for the range (default `today`). Each due task carries an `overdue` flag (suppressed for all-day tasks). |
+| `icloud-linux agenda [--range today\|tomorrow\|week\|month]` | Combined events + due reminders for the range (default `today`). Each due task carries an `overdue` flag (all-day tasks are overdue once their date has passed; ranges starting today include earlier-day overdue tasks). |
 
 ### Notes (read-only, opt-in)
 

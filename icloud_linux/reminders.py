@@ -3,7 +3,8 @@
 Keeps the quirks that work: `deleted` filtering, completion via
 `completed=True` + `update` (pyicloud has no `complete()`), the slow all-lists
 scan backed by an on-disk cache (TTL 1800s, scope `all_incomplete`), and the
-agenda half-open gating that suppresses overdue for all-day tasks.
+agenda gating that flags overdue tasks (all-day tasks are overdue once their
+date has passed).
 """
 
 from __future__ import annotations
@@ -403,6 +404,9 @@ def add_reminder(
         if due.tzinfo is None:
             due = due.replace(tzinfo=tz)
         due = due.astimezone(tz)
+        if all_day:
+            # drop the time of day so the stored date never shifts
+            due = due.replace(hour=0, minute=0, second=0, microsecond=0)
         time_zone = getattr(due.tzinfo, "key", None) or None
     r = api.reminders.create(
         list_id=lid,
@@ -476,6 +480,7 @@ def update_reminder(
     if not r:
         raise NotFoundError(f"reminder not found: {reminder_id}")
     changed: list[str] = []
+    eff_all_day = bool(r.all_day) if all_day is _UNSET else bool(all_day)
     if title is not _UNSET:
         r.title = title
         changed.append("title")
@@ -493,6 +498,11 @@ def update_reminder(
             # convert into the session IANA zone and record it, so the stored
             # time and time_zone agree (and alarms follow the timed due date)
             r.due_date = d.astimezone(tz)
+            if eff_all_day:
+                # drop the time of day so the stored date never shifts
+                r.due_date = r.due_date.replace(
+                    hour=0, minute=0, second=0, microsecond=0
+                )
             r.time_zone = getattr(r.due_date.tzinfo, "key", None)
         changed.append("due")
     if priority is not _UNSET:
@@ -684,14 +694,18 @@ def get_agenda(
 ) -> dict[str, Any]:
     """Events plus due tasks for a named range. Tasks come from the cache.
 
-    Tasks are gated half-open into the range, and `overdue` is suppressed for
-    all-day tasks.
+    Tasks due within the range are included. Ranges that start today (today,
+    week, month) also pull in incomplete tasks overdue from earlier days,
+    flagged `overdue`; a range that starts later (tomorrow) contains only its
+    own day. An all-day task is overdue when its date is before today, and not
+    overdue when dated today; timed tasks are overdue once past their time.
     """
-    from .formatting import named_range
+    from .formatting import named_range, _midnight
 
     rng = range_name or "today"
     frm, to = named_range(rng, tz)
     now = now_local(tz)
+    starts_today = frm == _midnight(tz)
     events = _calendar.list_events(api, frm, to, tz)
 
     tasks: list[dict[str, Any]] = []
@@ -721,11 +735,15 @@ def get_agenda(
             local = parse_dt(due_local_str, tz)
             if local >= to:
                 continue  # due after the range
+            if local < frm and not starts_today:
+                continue  # only ranges starting today pull in earlier days
             all_day = bool(r.get("all_day", False))
             t = dict(r)
-            # overdue from earlier days is included and flagged; all-day tasks
-            # are never overdue
-            t["overdue"] = (not all_day) and (local < now)
+            if all_day:
+                # all-day is overdue when its date is before today
+                t["overdue"] = local.date() < now.date()
+            else:
+                t["overdue"] = local < now
             tasks.append(t)
         tasks.sort(key=lambda t: (t.get("all_day", False), t.get("due_local") or ""))
 

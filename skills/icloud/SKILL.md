@@ -27,9 +27,11 @@ point the user at `examples/openclaw-setup.md`. Don't try to log in yourself.
 - Answer only what was asked. If the question is about today, report today, not
   the rest of the week. If it's about one reminders list, don't scan all of
   them. Use the narrowest `--range`/`--list` that fits.
-- Don't hide overdue tasks. `agenda` flags past-due timed tasks with
-  `"overdue": true`; surface those clearly. (All-day tasks are never flagged
-  overdue.)
+- Don't hide overdue tasks. `agenda` flags past-due tasks with
+  `"overdue": true` — timed tasks once past their time, all-day tasks once
+  their date has passed. Ranges starting today (today/week/month) also include
+  earlier-day overdue tasks; `tomorrow` contains only tomorrow's. Surface
+  overdue clearly.
 - Times are already in the local timezone, so don't convert them. `due_local`,
   `start`, `end`, and `now` are local ISO-8601 strings. Report them as-is, no
   offset math. (`due_iso` is the raw unconverted value; ignore it for display.)
