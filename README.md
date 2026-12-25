@@ -324,6 +324,61 @@ the absolute path from `which uv`.
 > once so the trusted session is cached under
 > `~/.local/share/icloud-linux/session`; the MCP server reuses that session.
 
+### Docker / HTTP server
+
+For a headless host, run the MCP server in its own container over HTTP
+(streamable transport) instead of stdio. The image is built from the
+`Dockerfile`; `docker-compose.yml` wires up the volumes, ports and env.
+
+**Setup.** Copy the env template and fill it in:
+
+```bash
+cp .env.example .env
+# edit .env: PUID/PGID (your host user), TZ, and a token of >= 32 chars:
+#   python -c "import secrets; print(secrets.token_urlsafe(32))"
+docker compose up -d --build
+```
+
+Ports are bound to `127.0.0.1:8765` and `172.17.0.1:8765` only — never
+`0.0.0.0` — so the server is reachable from the host and the Docker bridge but
+not the LAN. The server refuses to start without a token of at least 32
+characters, and every request without the correct `Authorization: Bearer
+<Token>` header gets `401`.
+
+**Login.** The container keeps its iCloud session in the `./data` volume
+(mounted at `/data`), so log in once from inside the container:
+
+```bash
+docker compose exec icloud-mcp icloud-linux login
+```
+
+The session is cached under `/data`, survives restarts, and is reused by the
+HTTP server. Keep `./data` private — it holds your session.
+
+**Updating.** After pulling new code, rebuild and recreate; the `./data`
+volume persists the session across updates:
+
+```bash
+docker compose build && docker compose up -d
+```
+
+**Connecting an MCP client.** Point a streamable-HTTP MCP client at
+`http://127.0.0.1:8765/mcp` with the bearer token:
+
+```json
+{
+  "mcpServers": {
+    "icloud-linux": {
+      "url": "http://127.0.0.1:8765/mcp",
+      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
+    }
+  }
+}
+```
+
+The `Host` header is validated against `127.0.0.1:8765`, `localhost:8765` and
+`172.17.0.1:8765`; any other host is rejected with `421`.
+
 ---
 
 ## Agent skill (OpenClaw / Agent Skills standard)

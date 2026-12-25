@@ -14,6 +14,9 @@ config.local.toml
 *.local.toml
 .env
 .env.*
+!.env.example
+# The Docker bind-mount that holds the iCloud session, config and cache:
+data/
 
 # --- Python ---
 __pycache__/

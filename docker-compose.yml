@@ -1,0 +1,20 @@
+services:
+  icloud-mcp:
+    build: .
+    container_name: icloud-mcp
+    restart: unless-stopped
+    user: "${PUID}:${PGID}"
+    environment:
+      - TZ=${TZ}
+      - HOME=/data
+      - XDG_CONFIG_HOME=/data/config
+      - XDG_DATA_HOME=/data/share
+      - XDG_CACHE_HOME=/data/cache
+      - MCP_GATEWAY_TOKEN=${MCP_GATEWAY_TOKEN}
+      - MCP_ALLOWED_HOSTS=127.0.0.1:8765,localhost:8765,172.17.0.1:8765
+    volumes:
+      # Holds your iCloud login session, so keep this folder private
+      - ./data:/data
+    ports:
+      - '127.0.0.1:8765:8765'
+      - '172.17.0.1:8765:8765'
