@@ -408,6 +408,19 @@ frontmatter reference.
 
 ---
 
+## Optional add-on: iPhone iMessage bridge
+
+The core tool needs no iPhone in the loop, and that is still true. The one
+exception is an optional example in
+[`examples/imessage-bridge/`](examples/imessage-bridge/README.md): an iPhone
+Shortcut ships recent iMessages (received and sent) over restricted SSH to a
+Linux server, where they are cleaned and fed to your agent, which proposes
+calendar events, reminders and notes for you to approve. No Mac required; see
+the example README for the Shortcut, server and scheduler setup, the design
+rationale, and the limitations.
+
+---
+
 ## Configuration
 
 Config is a TOML file at `$XDG_CONFIG_HOME/icloud-linux/config.toml`

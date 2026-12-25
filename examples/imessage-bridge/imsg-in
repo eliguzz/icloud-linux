@@ -1,0 +1,9 @@
+#!/bin/sh
+umask 077
+d="$HOME/imsg-inbox"
+mkdir -p "$d"
+t=$(mktemp "$d/.tmp.XXXXXX") || exit 1
+head -c 1000000 > "$t"
+if [ ! -s "$t" ]; then rm -f "$t"; echo "server got nothing"; exit 0; fi
+mv "$t" "$d/$(date +%Y%m%d-%H%M%S)-$$.txt"
+python3 "$HOME/imsg-clean.py" 2>>"$HOME/imsg-inbox/errors.log" || echo "server saved it, but cleanup failed"
