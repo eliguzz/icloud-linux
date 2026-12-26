@@ -59,8 +59,10 @@ Tested on iOS 27.
 
 1. [Install the Shortcut template](https://www.icloud.com/shortcuts/bd6137b8d0724b85bf1b63cd94bd2fc0).
 2. In its **Run Script Over SSH** action, set **Host** and **User** to your
-   server's, and change **Authentication** from Password to **SSH Key**. Don't
-   use a password: only the key can be restricted to running `imsg-in`.
+   server's. Host should be the server's full Tailscale name, such as
+   `your-server.your-tailnet.ts.net`, not its 100.x address. Change
+   **Authentication** from Password to **SSH Key**. Don't use a password:
+   only the key can be restricted to running `imsg-in`.
 3. Copy the public key from that action and add it to `authorized_keys`, as
    shown under "Server setup".
 4. Run it once by hand and allow the permissions it asks for.
@@ -73,7 +75,7 @@ the link stops working, build it by hand with the steps below.
 ### Build it by hand
 
 1. **Find Messages**: date in the last 3 hours, sorted by Date, Latest First,
-   limit 200.
+   limit 500.
 2. **Repeat with Each**. Inside it, a **Text** action using Repeat Item
    details:
 
@@ -88,13 +90,14 @@ the link stops working, build it by hand with the steps below.
 3. After **End Repeat**, **Combine Text**: Repeat Results, separated by New
    Lines.
 4. **Run Script Over SSH**: SSH key authentication, script `true` (the server
-   ignores it), Input = Combined Text with its type set to **TEXT**. With the
+   ignores it), Input = Combined Text with its type set to **TEXT**. Host
+   should be the server's full Tailscale name, such as
+   `your-server.your-tailnet.ts.net`, not its 100.x address. With the
    type set to Message, nothing arrives. Sending messages directly gives only
    the chat name.
 
 Run it from an **App → Messages → Is Closed** automation without
-confirmation, and from a home screen button with a 24-hour window. The
-overlap is safe because repeats are removed.
+confirmation. The window is 3 hours.
 
 ## Server setup
 
@@ -175,7 +178,12 @@ Without the file, nothing is tagged `(me)`.
   harmless texts that mention a code and a number.
 - **Attachments show only as `[attachment]`** — no images, no files.
 - **Messages are missed** if the phone can't connect for longer than the time
-  window (3 hours for the automation, 24 hours for the manual button).
+  window (3 hours for the automation).
+- **Use the Tailscale name, not the IP.** In our testing on iOS 27, a raw
+  100.x address worked on Wi-Fi but failed on cellular with "could not
+  connect to the SSH server". The name worked on both. This needs MagicDNS
+  turned on. Tailscale must also be connected, and iPhones normally run only
+  one VPN app at a time.
 - **n8n marks a file as handled before the agent replies**, so if every retry
   fails, that batch is skipped.
 - **Other people's messages go to whichever AI provider the agent uses.**
