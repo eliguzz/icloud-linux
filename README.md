@@ -3,73 +3,30 @@
 [![CI](https://github.com/eliguzz/icloud-linux/actions/workflows/ci.yml/badge.svg)](https://github.com/eliguzz/icloud-linux/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Read and write your iCloud Calendar and Reminders, read your Notes and
-Contacts, from Linux.** No Mac required, and no EventKit, AppleScript, or
-iPhone-in-the-loop bridge.
+**Give your AI agent access to your iCloud from a Linux server, no Mac needed.**
 
-`icloud-linux` talks to iCloud / CloudKit directly over the network via
-[`pyicloud`](https://github.com/timlaing/pyicloud), and ships four ways to use
-it: a **Python library**, a **CLI** (`icloud-linux`), a **stdio MCP server**
-(`icloud-linux-mcp`) for Claude Desktop / Cursor / Cline, and a **Dockerized
-streamable-HTTP MCP server** with a cached session and an unauthenticated
-`/health` probe. There is also a pointer for wiring it up as an agent skill,
-and an optional iPhone iMessage bridge example.
+- **Calendar and Reminders:** read, create and delete, and edit reminders
+- **Notes and Contacts:** read-only, and off until you turn them on
+- **iMessage:** optional [iPhone bridge](examples/imessage-bridge/README.md) that
+  sends recent texts to your agent
 
-Most "Apple Calendar/Reminders for agents" tools are macOS-only (they shell out
-to EventKit or AppleScript). The Linux-capable ones either cover calendar only
-(CalDAV can't reach Reminders, see below), write Reminders through an
-email -> iPhone-Shortcut relay, run through a hosted third-party proxy, or ship
-as a bare CLI with no agent surface. `icloud-linux` runs on a headless Linux
-box, covers Calendar + Reminders + Notes + Contacts through pyicloud (local,
-no relay), and exposes all of a CLI, two MCP transports, and an agent skill.
+Use it as an MCP server (local or Docker/HTTP), a command-line tool, a Python
+library, or an agent skill. It talks to iCloud directly through
+[`pyicloud`](https://github.com/timlaing/pyicloud), with no third-party relay.
 
 ## About this fork
 
-This is a fork of
-[`chesnokpeter/icloud-linux`](https://github.com/chesnokpeter/icloud-linux),
-which is the upstream origin and stays credited in [LICENSE](LICENSE) and
-below. This fork is an actively maintained, expanded continuation: it adds
-Contacts (read-only, opt-in, with phone/email lookup), richer Calendar writes
-(`all_day`, `description`, `calendar_name`), reminder query filters
-(`--search`, `--flagged`, `--due-before`/`--due-after`), a cached MCP session
-with automatic reconnect, the HTTP MCP server's `/health` endpoint and Docker
-`HEALTHCHECK`, CI across Python 3.11–3.13, and the optional iPhone iMessage
-bridge example. Bug fixes and reliability work land here first.
+This started as a fork of
+[`chesnokpeter/icloud-linux`](https://github.com/chesnokpeter/icloud-linux) by
+Petr Chesnokov, who created the original design and code. I build on it for my own
+home server. This fork adds:
 
----
-
-## Where it fits
-
-| Tool | Linux (no Mac) | Reminders R/W | Calendar R/W | Notes | Contacts | Mechanism | MCP | CLI | Skill |
-|---|---|---|---|---|---|---|---|---|---|
-| **icloud-linux** (this) | yes | R / W | R / W | R | R (opt-in) | pyicloud, local | yes (stdio + HTTP) | yes | yes |
-| `icloud-cli-tools` | yes | R / W | R / W | R / W | no | pyicloud, local | no | yes | no |
-| **Pear** (pearmcp.com) | yes | R / W | R / W | no | yes | hosted CalDAV/IMAP relay | yes | no | yes |
-| `apple-reminders-mcp-cli` | yes | R + W via email->Shortcut | no | no | no | CloudKit read + Shortcut write | yes | yes | no |
-| `icloud-calendar-mcp` (Kotlin) | yes | no | R / W (CalDAV) | no | no | CalDAV | yes | partial | no |
-| `MrGo2/icloud-mcp` | yes | no | R | no (Email/Contacts) | yes | iCloud web | yes | no | no |
-| `iteratio/icloud-mcp` | no (Mac) | R | R | no (Mail) | no | local, macOS Keychain | yes | no | no |
-| `FradSer/mcp-server-apple-reminders` | no (Mac) | R / W | R | no | no | EventKit (Swift) | yes | no | no |
-| `Omar-V2/mcp-ical` | no (Mac) | no | R / W | no | no | AppleScript | yes | no | no |
-| **calctl** (agent skill) | no (Mac) | no | R / W | no | no | icalBuddy + AppleScript | no | yes | yes |
-| **icalBuddy** / **icalPal** | no (Mac) | R | R | no | no | macOS local DB | no | yes | no |
-| **ical-guy / ical** | no (Mac) | R / W | R / W | no | no | EventKit (Swift/Go) | no | yes | no |
-
-The closest tools each miss part of this. **`icloud-cli-tools`** covers the same
-data on Linux via pyicloud but ships CLI-only, with no MCP or agent skill.
-**Pear** offers an MCP server and an agent skill, but runs through a *hosted*
-CalDAV/IMAP relay (not local, not pyicloud) and skips Notes. The many CalDAV
-calendar tools can't touch Reminders at all. What `icloud-linux` uniquely
-combines: *local & pyicloud-based* × *Reminders read/write* × *Calendar +
-Notes + Contacts* × all surfaces (CLI, stdio MCP, HTTP MCP, and an
-OpenClaw/Agent-Skills skill), with no hosted relay and no iPhone-Shortcut in
-the loop.
-
-> **Why pyicloud and not CalDAV?** Apple doesn't expose the Reminders app over
-> CalDAV (iCloud serves no VTODO collections), which is why nearly every
-> CalDAV-based iCloud tool is calendar-only. Reading and writing Reminders from
-> Linux requires iCloud's private API, which is exactly what pyicloud, and
-> therefore `icloud-linux`, uses.
+- A Docker/HTTP MCP server with token authentication and a health check
+- Contacts, with lookup by name, email or phone number
+- Reminder editing, repeating reminders, subtasks, tags, alerts and filters
+- All-day events, event descriptions and calendar names
+- Timezone and caching fixes
+- The optional iPhone iMessage bridge
 
 ---
 
@@ -165,7 +122,7 @@ icloud-linux login
 icloud-linux agenda --range today
 
 # 3) Add a reminder due tomorrow at 9am.
-icloud-linux add-reminder --list Personal --title "Call the dentist" --due 2026-06-17T09:00:00
+icloud-linux add-reminder --list Personal --title "Call the dentist" --due 2027-01-15T09:00:00
 ```
 
 > The installed console command is `icloud-linux` (declared in
@@ -191,7 +148,7 @@ always JSON). Global options precede the subcommand:
 | `--version` | Print the version and exit. |
 
 Named ranges accepted by `--range`: `today`, `tomorrow`, `week`, `month`.
-Dates/times are ISO-8601 (e.g. `2026-06-17` or `2026-06-17T09:00:00`); a naive
+Dates/times are ISO-8601 (e.g. `2027-01-15` or `2027-01-15T09:00:00`; use a future date); a naive
 value is interpreted in the configured timezone.
 
 ### Auth
@@ -292,7 +249,7 @@ add_reminder(
     session,
     list_name="Personal",
     title="Buy milk",
-    due="2026-06-17T18:00:00",
+    due="2027-01-15T18:00:00",
     priority=5,
 )
 
@@ -320,7 +277,9 @@ pip install ".[mcp]"
 The server speaks JSON-RPC over **stdio** and keeps stdout clean (logging goes
 to stderr), per the MCP stdio contract. It caches the iCloud session between
 tool calls and reconnects automatically when the config file or session
-cookies change, or when a call fails with an auth error.
+cookies change, or when a call fails with an auth error. Read-only tools retry
+once after a sign-in error; tools that make changes do not retry and ask you to
+check whether the change went through before trying again.
 
 ### Claude Desktop / Cursor / Cline config
 
@@ -351,10 +310,9 @@ Or, if installed into a Python environment on PATH:
 
 Config file locations: Claude Desktop uses
 `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or
-`%AppData%\Claude\claude_desktop_config.json` (Windows). Claude Desktop is not
-yet available on Linux, so on a Linux host drive the server through the CLI/skill
-or another MCP client (Cursor / Cline). If `uv` is not on the host's PATH, use
-the absolute path from `which uv`.
+`%AppData%\Claude\claude_desktop_config.json` (Windows). Claude Desktop is also
+available on Linux, installed from Anthropic's apt repository. If `uv` is not on
+the host's PATH, use the absolute path from `which uv`.
 
 > **Secrets in MCP config.** Do not hardcode your Apple password in the config.
 > Either enable `keyring = true` in the config file or run `icloud-linux login`
@@ -510,14 +468,46 @@ enabled = false        # Contacts are read-only and off by default
 - **Importing the package is side-effect-free.** No network calls and no
   credential reads happen at import time.
 
+## Where it fits
+
+| Tool | Linux (no Mac) | Reminders R/W | Calendar R/W | Notes | Contacts | Mechanism | MCP | CLI | Skill |
+|---|---|---|---|---|---|---|---|---|---|
+| **icloud-linux** (this) | yes | R / W | R / W | R | R (opt-in) | pyicloud, local | yes (stdio + HTTP) | yes | yes |
+| `icloud-cli-tools` | yes | R / W | R / W | R / W | no | pyicloud, local | no | yes | no |
+| **Pear** (pearmcp.com) | yes | R / W | R / W | no | yes | hosted CalDAV/IMAP relay | yes | no | yes |
+| `apple-reminders-mcp-cli` | yes | R + W via email->Shortcut | no | no | no | CloudKit read + Shortcut write | yes | yes | no |
+| `icloud-calendar-mcp` (Kotlin) | yes | no | R / W (CalDAV) | no | no | CalDAV | yes | partial | no |
+| `MrGo2/icloud-mcp` | yes | no | R | no (Email/Contacts) | yes | iCloud web | yes | no | no |
+| `iteratio/icloud-mcp` | no (Mac) | R | R | no (Mail) | no | local, macOS Keychain | yes | no | no |
+| `FradSer/mcp-server-apple-reminders` | no (Mac) | R / W | R | no | no | EventKit (Swift) | yes | no | no |
+| `Omar-V2/mcp-ical` | no (Mac) | no | R / W | no | no | AppleScript | yes | no | no |
+| **calctl** (agent skill) | no (Mac) | no | R / W | no | no | icalBuddy + AppleScript | no | yes | yes |
+| **icalBuddy** / **icalPal** | no (Mac) | R | R | no | no | macOS local DB | no | yes | no |
+| **ical-guy / ical** | no (Mac) | R / W | R / W | no | no | EventKit (Swift/Go) | no | yes | no |
+
+The closest tools each miss part of this. **`icloud-cli-tools`** covers the same
+data on Linux via pyicloud but ships CLI-only, with no MCP or agent skill.
+**Pear** offers an MCP server and an agent skill, but runs through a *hosted*
+CalDAV/IMAP relay (not local, not pyicloud) and skips Notes. The many CalDAV
+calendar tools can't touch Reminders at all. What `icloud-linux`
+combines: *local & pyicloud-based* × *Reminders read/write* × *Calendar +
+Notes + Contacts* × all surfaces (CLI, stdio MCP, HTTP MCP, and an
+OpenClaw/Agent-Skills skill), with no hosted relay and no iPhone-Shortcut in
+the loop.
+
+> **Why pyicloud and not CalDAV?** Apple doesn't expose the Reminders app over
+> CalDAV (iCloud serves no VTODO collections), which is why nearly every
+> CalDAV-based iCloud tool is calendar-only. Reading and writing Reminders from
+> Linux requires iCloud's private API, which is exactly what pyicloud, and
+> therefore `icloud-linux`, uses.
+
 ---
 
 ## Credits & prior art
 
-This fork continues
-[`chesnokpeter/icloud-linux`](https://github.com/chesnokpeter/icloud-linux) —
-all credit for the original design, codebase, and the projects listed here
-belongs to Petr Chesnokov and the authors of the tools below.
+The original design and code are by Petr Chesnokov
+([`chesnokpeter/icloud-linux`](https://github.com/chesnokpeter/icloud-linux)).
+These projects also shaped it:
 
 - **[`pyicloud`](https://github.com/timlaing/pyicloud)** (timlaing fork; building
   on [`picklepete/pyicloud`](https://github.com/picklepete/pyicloud) and
