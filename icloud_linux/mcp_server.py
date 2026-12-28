@@ -139,12 +139,47 @@ def _invalidate_session() -> bool:
 
 
 def _is_auth_error(exc: Exception) -> bool:
-    """True for pyicloud auth failures and HTTP 401/421 responses."""
+    """True for pyicloud auth failures and HTTP 401/421 responses.
+
+    Reads the exception's status code where one exists (the exception
+    itself, or its `.response`), not digits anywhere in the text.
+    """
     name = type(exc).__name__.lower()
     if "auth" in name or "login" in name:
         return True
-    s = str(exc)
-    return "401" in s or "421" in s
+    for obj in (exc, getattr(exc, "response", None)):
+        if obj is None:
+            continue
+        status = getattr(obj, "status_code", None)
+        if status is None:
+            status = getattr(obj, "status", None)
+        if status in (401, 421):
+            return True
+    return False
+
+
+# Tools that only read. Only these retry automatically after an auth
+# failure; create/change/delete tools drop the session and tell the owner
+# to check whether the change went through before trying again.
+_READ_ONLY_TOOLS = frozenset({
+    "list_calendars", "list_events", "get_agenda", "list_reminder_lists",
+    "get_reminders", "get_reminder", "list_subtasks", "notes_list",
+    "notes_get", "list_contacts", "search_contacts", "get_contact",
+    "me_card", "auth_status",
+})
+
+
+def _record_fingerprint() -> None:
+    """Re-record the session fingerprint after a tool call.
+
+    pyicloud saves its session files on every request, so the fingerprint
+    would otherwise differ on the next call and force a reconnect every
+    time. Callers hold _SESSION_LOCK; record whether the call succeeded
+    or failed.
+    """
+    global _SESSION_FP
+    cfg: Config = load_config()
+    _SESSION_FP = _session_fingerprint(cfg)
 
 
 def _emit(payload: Any) -> str:
@@ -157,11 +192,14 @@ def _run(fn: Any, /, **kwargs: Any) -> str:
 
     Any `ICloudLinuxError` (auth/needs-login, not-found, validation,
     notes-gating, and so on) is returned as a structured JSON error instead of
-    being raised, so the model always receives parseable output. An auth
-    failure mid-call invalidates the cached session and retries once.
+    being raised, so the model always receives parseable output. Read-only
+    tools retry once after an auth failure with a fresh session; create,
+    change and delete tools drop the session and return an error saying to
+    check whether the change went through before trying again.
     """
     from .formatting import ICloudLinuxError
 
+    read_only = getattr(fn, "__name__", "") in _READ_ONLY_TOOLS
     for attempt in (1, 2):
         try:
             # Hold the lock across the whole call: pyicloud's
@@ -170,22 +208,52 @@ def _run(fn: Any, /, **kwargs: Any) -> str:
             # interleave on one session.
             with _SESSION_LOCK:
                 session = _get_session()
-                result = fn(session, **kwargs)
+                try:
+                    result = fn(session, **kwargs)
+                finally:
+                    # pyicloud rewrites its session files on every
+                    # request; re-record so the next call reuses the
+                    # session instead of reconnecting.
+                    _record_fingerprint()
             return _emit(result)
         except NeedsLoginError as exc:
-            if attempt == 1 and _invalidate_session():
+            if attempt == 1 and read_only and _invalidate_session():
                 continue
             return _emit(to_error_dict(exc))
         except ICloudLinuxError as exc:
             if attempt == 1 and _is_auth_error(exc):
                 _invalidate_session()
-                continue
+                if read_only:
+                    continue
+                return _emit({
+                    "ok": False,
+                    "error": {
+                        "code": "auth",
+                        "message": (
+                            "authentication failed mid-call; the change may or "
+                            "may not have gone through — check before trying "
+                            f"again ({exc})"
+                        ),
+                    },
+                })
             return _emit(to_error_dict(exc))
         except Exception as exc:  # unexpected failures -> generic JSON error
             if attempt == 1 and _is_auth_error(exc):
                 # raw pyicloud 401/421 surfacing as a plain exception
                 _invalidate_session()
-                continue
+                if read_only:
+                    continue
+                return _emit({
+                    "ok": False,
+                    "error": {
+                        "code": "auth",
+                        "message": (
+                            "authentication failed mid-call; the change may or "
+                            "may not have gone through — check before trying "
+                            f"again ({exc})"
+                        ),
+                    },
+                })
             logger.exception("tool failed: %s", getattr(fn, "__name__", fn))
             return _emit(to_error_dict(exc))
 

@@ -53,7 +53,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # MCP server. Install with: pip install "icloud-linux[mcp]"
-mcp = ["mcp[cli]>=1.2.0"]
+mcp = ["mcp[cli]>=2"]
 # Optional OS keyring storage for the app-specific password.
 keyring = ["keyring>=24"]
 # Linting/dev.

@@ -47,7 +47,7 @@ bridge example. Bug fixes and reliability work land here first.
 | **Pear** (pearmcp.com) | yes | R / W | R / W | no | yes | hosted CalDAV/IMAP relay | yes | no | yes |
 | `apple-reminders-mcp-cli` | yes | R + W via email->Shortcut | no | no | no | CloudKit read + Shortcut write | yes | yes | no |
 | `icloud-calendar-mcp` (Kotlin) | yes | no | R / W (CalDAV) | no | no | CalDAV | yes | partial | no |
-| `MrGo2/icloud-mcp` | yes | no | R | no (Email/Contacts) | no | iCloud web | yes | no | no |
+| `MrGo2/icloud-mcp` | yes | no | R | no (Email/Contacts) | yes | iCloud web | yes | no | no |
 | `iteratio/icloud-mcp` | no (Mac) | R | R | no (Mail) | no | local, macOS Keychain | yes | no | no |
 | `FradSer/mcp-server-apple-reminders` | no (Mac) | R / W | R | no | no | EventKit (Swift) | yes | no | no |
 | `Omar-V2/mcp-ical` | no (Mac) | no | R / W | no | no | AppleScript | yes | no | no |

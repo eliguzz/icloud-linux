@@ -1134,17 +1134,85 @@ class TestSessionCache(unittest.TestCase):
         p1, p2 = self._patched(calls, sess)
         state = {"n": 0}
 
+        class AuthBoom(Exception):
+            status_code = 401
+
         def fn(session, **kw):
             state["n"] += 1
             if state["n"] == 1:
-                raise RuntimeError("HTTP 401 Unauthorized")
+                raise AuthBoom("mid-call auth failure")
             return {"ok": True}
 
+        fn.__name__ = "get_reminders"  # read-only: retries automatically
         with p1, p2:
             out = self.ms._run(fn)
         self.assertIn('"ok": true', out)
         self.assertEqual(state["n"], 2)
         self.assertEqual(len(calls), 2)  # session was dropped and reconnected
+
+    def test_failing_write_runs_once(self):
+        calls, sess = [], object()
+        p1, p2 = self._patched(calls, sess)
+        state = {"n": 0}
+
+        class AuthBoom(Exception):
+            status_code = 421
+
+        def fn(session, **kw):
+            state["n"] += 1
+            raise AuthBoom("mid-call auth failure")
+
+        fn.__name__ = "add_reminder"  # a write: no automatic retry
+        with p1, p2:
+            out = self.ms._run(fn)
+        self.assertEqual(state["n"], 1, "write must run exactly once")
+        self.assertIn("check before trying again", out)
+        self.assertIn('"code": "auth"', out)
+
+    def test_session_files_written_by_calls_do_not_force_reconnect(self):
+        # pyicloud saves its session files on every request; the
+        # fingerprint must be re-recorded after each call so the session
+        # is reused instead of reconnected.
+        calls, sess = [], object()
+        cookie = os.path.join(self.session_dir, "cookies.db")
+
+        def connect(cfg):
+            calls.append(cfg)
+            with open(cookie, "a") as fh:
+                fh.write("session\n")
+            return sess
+
+        def fn(session, **kw):
+            with open(cookie, "a") as fh:
+                fh.write("request\n")
+            return {"ok": True}
+
+        fn.__name__ = "get_reminders"
+        with mock.patch.object(self.ms, "load_config", return_value=self.cfg), \
+                mock.patch("icloud_linux.client.connect", side_effect=connect):
+            for _ in range(5):
+                out = self.ms._run(fn)
+                self.assertIn('"ok": true', out)
+        self.assertEqual(len(calls), 1, "five calls must connect once")
+
+    def test_login_from_another_process_reconnects(self):
+        calls, sess = [], object()
+        cookie = os.path.join(self.session_dir, "cookies.db")
+
+        def fn(session, **kw):
+            return {"ok": True}
+
+        fn.__name__ = "get_reminders"
+        with mock.patch.object(self.ms, "load_config", return_value=self.cfg), \
+                mock.patch("icloud_linux.client.connect",
+                           side_effect=lambda c: calls.append(c) or sess):
+            self.ms._run(fn)
+            self.assertEqual(len(calls), 1)
+            time.sleep(0.01)
+            with open(cookie, "w") as fh:  # login from another process
+                fh.write("fresh login\n")
+            self.ms._run(fn)
+            self.assertEqual(len(calls), 2)
 
     def test_run_holds_lock_during_call(self):
         # _run must hold _SESSION_LOCK across fn(session, **kwargs) so
@@ -1213,6 +1281,59 @@ class TestContactsPhoneEmail(unittest.TestCase):
     def test_get_contact_by_phone(self):
         out = con.get_contact(_PhoneEmailAPI(), id_or_name="(240) 555-9999")
         self.assertEqual(out["contact"]["id"], "2")
+
+    def test_get_contact_exact_name_beats_email_substring(self):
+        # Jordan is listed before Dan; "dan" is inside jordan@example.com,
+        # but the exact name must win regardless of list order.
+        class FakeContacts:
+            all = [
+                {"contactId": "1", "firstName": "Jordan", "lastName": "Lee",
+                 "emails": [{"field": "jordan@example.com"}]},
+                {"contactId": "2", "firstName": "Dan",
+                 "emails": [{"field": "dan.lee@example.com"}]},
+            ]
+
+        class FakeAPI:
+            contacts = FakeContacts()
+
+        out = con.get_contact(FakeAPI(), id_or_name="Dan")
+        self.assertEqual(out["contact"]["id"], "2")
+
+    def test_get_contact_unique_partial_email(self):
+        class FakeContacts:
+            all = [
+                {"contactId": "1", "firstName": "Jordan", "lastName": "Lee",
+                 "emails": [{"field": "jordan@example.com"}]},
+                {"contactId": "2", "firstName": "Dan",
+                 "emails": [{"field": "dan.lee@example.com"}]},
+            ]
+
+        class FakeAPI:
+            contacts = FakeContacts()
+
+        out = con.get_contact(FakeAPI(), id_or_name="dan.lee@")
+        self.assertEqual(out["contact"]["id"], "2")
+
+    def test_get_contact_ambiguous_partial_lists_names(self):
+        class FakeContacts:
+            all = [
+                {"contactId": "1", "firstName": "Jordan", "lastName": "Lee",
+                 "emails": [{"field": "jordan.lee@example.com"}]},
+                {"contactId": "2", "firstName": "Dan", "lastName": "Lee",
+                 "emails": [{"field": "dan.lee@example.com"}]},
+            ]
+
+        class FakeAPI:
+            contacts = FakeContacts()
+
+        with self.assertRaises(con.NotFoundError) as ctx:
+            con.get_contact(FakeAPI(), id_or_name="lee")
+        self.assertIn("Jordan Lee", str(ctx.exception))
+        self.assertIn("Dan Lee", str(ctx.exception))
+
+    def test_get_contact_full_phone_matches_exactly(self):
+        out = con.get_contact(_PhoneEmailAPI(), id_or_name="+1 (240) 555-1234")
+        self.assertEqual(out["contact"]["id"], "1")
 
     def test_ttl_cache_reuses_list_within_ttl(self):
         cache = con.ContactsCache(ttl=60)

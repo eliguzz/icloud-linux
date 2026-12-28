@@ -192,23 +192,48 @@ def search_contacts(
 def get_contact(
     api: Any, *, id_or_name: str, cache: ContactsCache | None = None
 ) -> dict[str, Any]:
-    """Fetch one contact by contactId, exact name, company, email substring,
-    or phone-like query."""
+    """Fetch one contact by contactId, exact name, company, email, or phone.
+
+    Two passes over all contacts. The first accepts exact matches:
+    contactId, exact name, exact company, exact email, or a full phone
+    number (10+ digits). Only if nothing matches exactly does the second
+    pass try partial email or phone matches, and it returns a contact only
+    when exactly one matches; several partial matches raise an error
+    listing their names rather than guessing.
+    """
     q = (id_or_name or "").strip()
     if not q:
         raise NotFoundError("contact not found: (empty id_or_name)")
     qc = q.casefold()
+    q_digits = _digits(q)
     phone_like = _phone_like(q)
-    for c in _fetch(api, cache):
+    contacts = _fetch(api, cache)
+
+    # Pass 1: exact matches, in list order.
+    for c in contacts:
         comp = (_company(c) or "").casefold()
         if (
             c.get("contactId") == q
             or _name(c).casefold() == qc
             or (comp and comp == qc)
-            or any(qc in e.casefold() for e in _emails(c))
-            or (phone_like and _phone_matches(c, q))
+            or any(e.casefold() == qc for e in _emails(c))
+            or (phone_like and len(q_digits) >= 10 and _phone_matches(c, q))
         ):
             return {"ok": True, "contact": serialize_contact(c)}
+
+    # Pass 2: partial email or phone matches; unique only.
+    partial = [
+        c for c in contacts
+        if any(qc in e.casefold() for e in _emails(c))
+        or (phone_like and _phone_matches(c, q))
+    ]
+    if len(partial) == 1:
+        return {"ok": True, "contact": serialize_contact(partial[0])}
+    if len(partial) > 1:
+        names = ", ".join(_name(c) for c in partial)
+        raise NotFoundError(
+            f"ambiguous contact for {id_or_name!r}: {names}"
+        )
     raise NotFoundError(f"contact not found: {id_or_name}")
 
 
