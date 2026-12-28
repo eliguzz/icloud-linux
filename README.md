@@ -96,8 +96,11 @@ the loop.
 - **Notes (read-only, opt-in)** — list note summaries and read note text,
   gated behind a config flag and a folder allowlist that denies by default.
 - **Contacts (read-only, opt-in)** — list, search and fetch contacts by name,
-  company, email substring, or phone-like query (last-10-digit or digit
-  substring matching). The full list is cached in memory only, never on disk.
+  company, email, or phone. Partial names work (every word of the query must
+  be a whole word of the name); partial emails need an "@" in the query;
+  phone-like queries match numbers (last-10-digit or digit substring).
+  Several matches return an error listing the names. The full list is cached
+  in memory only, never on disk.
 - **MCP, twice** — a stdio server for desktop clients, and a Dockerized
   streamable-HTTP server for headless hosts: bearer-token auth, Host
   allowlist, a cached iCloud session that reconnects when the config or
@@ -242,8 +245,8 @@ value is interpreted in the configured timezone.
 
 | Command | Description |
 |---|---|
-| `icloud-linux contacts [--search S] [--limit N] [--sort modified\|name]` | List contacts, most-recently-modified first by default. `--search` matches name, company, email substring, or phone-like queries. |
-| `icloud-linux get-contact --id X` | Fetch one contact by contactId, exact name, company, email substring, or phone-like query. |
+| `icloud-linux contacts [--search S] [--limit N] [--sort modified\|name]` | List contacts, most-recently-modified first by default. `--search` matches name, company, email, or phone-like queries. |
+| `icloud-linux get-contact --id X` | Fetch one contact by contactId, exact name, company, email, partial name, or phone-like query; several partial matches return an error listing the names. |
 | `icloud-linux me-card` | The user's own contact card. |
 
 Contacts are off by default like Notes; enable with `[contacts].enabled = true`

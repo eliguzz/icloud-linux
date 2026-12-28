@@ -856,8 +856,11 @@ if FastMCP is not None:
 
         Args:
             id_or_name: The contact `id` (from `list_contacts`), its exact
-                name, its company, an email substring, or a phone-like query
-                (see `list_contacts`). Not found -> error code `not_found`.
+                name, its company, an email (exact, or partial when the
+                query contains an "@"), a partial name (every word of the
+                query must be a whole word of the name), or a phone-like
+                query (see `list_contacts`). Several partial matches return
+                an error listing the names; not found -> `not_found`.
 
         Returns JSON `{"ok": true, "contact": Contact}`.
         """

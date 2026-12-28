@@ -1319,7 +1319,7 @@ class TestContactsPhoneEmail(unittest.TestCase):
             all = [
                 {"contactId": "1", "firstName": "Jordan", "lastName": "Lee",
                  "emails": [{"field": "jordan.lee@example.com"}]},
-                {"contactId": "2", "firstName": "Dan", "lastName": "Lee",
+                {"contactId": "2", "firstName": "Dan",
                  "emails": [{"field": "dan.lee@example.com"}]},
             ]
 
@@ -1327,9 +1327,69 @@ class TestContactsPhoneEmail(unittest.TestCase):
             contacts = FakeContacts()
 
         with self.assertRaises(con.NotFoundError) as ctx:
-            con.get_contact(FakeAPI(), id_or_name="lee")
+            con.get_contact(FakeAPI(), id_or_name="lee@")
         self.assertIn("Jordan Lee", str(ctx.exception))
+        self.assertIn("Dan", str(ctx.exception))
+
+    def test_get_contact_partial_name_with_no_email(self):
+        # The real complaint: "Dan" must find "Dan Smith" (no email), not
+        # Jordan Lee, because "dan" is inside jordan@example.com.
+        class FakeContacts:
+            all = [
+                {"contactId": "1", "firstName": "Jordan", "lastName": "Lee",
+                 "emails": [{"field": "jordan@example.com"}]},
+                {"contactId": "2", "firstName": "Dan", "lastName": "Smith"},
+            ]
+
+        class FakeAPI:
+            contacts = FakeContacts()
+
+        out = con.get_contact(FakeAPI(), id_or_name="Dan")
+        self.assertEqual(out["contact"]["id"], "2")
+        self.assertEqual(out["contact"]["name"], "Dan Smith")
+
+    def test_get_contact_two_dans_ambiguous(self):
+        class FakeContacts:
+            all = [
+                {"contactId": "1", "firstName": "Dan", "lastName": "Smith"},
+                {"contactId": "2", "firstName": "Dan", "lastName": "Lee"},
+            ]
+
+        class FakeAPI:
+            contacts = FakeContacts()
+
+        with self.assertRaises(con.NotFoundError) as ctx:
+            con.get_contact(FakeAPI(), id_or_name="Dan")
+        self.assertIn("Dan Smith", str(ctx.exception))
         self.assertIn("Dan Lee", str(ctx.exception))
+
+    def test_get_contact_no_dan_never_returns_jordan(self):
+        class FakeContacts:
+            all = [
+                {"contactId": "1", "firstName": "Jordan", "lastName": "Lee",
+                 "emails": [{"field": "jordan@example.com"}]},
+            ]
+
+        class FakeAPI:
+            contacts = FakeContacts()
+
+        with self.assertRaises(con.NotFoundError) as ctx:
+            con.get_contact(FakeAPI(), id_or_name="Dan")
+        self.assertNotIn("Jordan", str(ctx.exception))
+
+    def test_get_contact_partial_email_needs_at(self):
+        class FakeContacts:
+            all = [
+                {"contactId": "1", "firstName": "Jordan", "lastName": "Lee",
+                 "emails": [{"field": "jordan@example.com"}]},
+                {"contactId": "2", "firstName": "Dan", "lastName": "Smith"},
+            ]
+
+        class FakeAPI:
+            contacts = FakeContacts()
+
+        out = con.get_contact(FakeAPI(), id_or_name="jordan@")
+        self.assertEqual(out["contact"]["id"], "1")
 
     def test_get_contact_full_phone_matches_exactly(self):
         out = con.get_contact(_PhoneEmailAPI(), id_or_name="+1 (240) 555-1234")

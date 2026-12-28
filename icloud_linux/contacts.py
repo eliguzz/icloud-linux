@@ -189,6 +189,12 @@ def search_contacts(
                          cache=cache)
 
 
+def _name_words_match(c: Any, qc: str) -> bool:
+    """True when every word of the query is a whole word of the name."""
+    words = _name(c).casefold().split()
+    return all(w in words for w in qc.split())
+
+
 def get_contact(
     api: Any, *, id_or_name: str, cache: ContactsCache | None = None
 ) -> dict[str, Any]:
@@ -197,9 +203,11 @@ def get_contact(
     Two passes over all contacts. The first accepts exact matches:
     contactId, exact name, exact company, exact email, or a full phone
     number (10+ digits). Only if nothing matches exactly does the second
-    pass try partial email or phone matches, and it returns a contact only
-    when exactly one matches; several partial matches raise an error
-    listing their names rather than guessing.
+    pass try partial matches: a partial name (every word of the query must
+    be a whole word of the contact's name), a partial email (only when the
+    query contains an "@"), or a phone-like query. A partial match is
+    returned only when exactly one contact matches; several matches raise
+    an error listing their names rather than guessing.
     """
     q = (id_or_name or "").strip()
     if not q:
@@ -221,10 +229,11 @@ def get_contact(
         ):
             return {"ok": True, "contact": serialize_contact(c)}
 
-    # Pass 2: partial email or phone matches; unique only.
+    # Pass 2: partial name, email (with "@"), or phone; unique only.
     partial = [
         c for c in contacts
-        if any(qc in e.casefold() for e in _emails(c))
+        if _name_words_match(c, qc)
+        or ("@" in qc and any(qc in e.casefold() for e in _emails(c)))
         or (phone_like and _phone_matches(c, q))
     ]
     if len(partial) == 1:
