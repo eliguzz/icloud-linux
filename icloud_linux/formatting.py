@@ -149,7 +149,9 @@ def _to_local(raw: str | None, tz: ZoneInfo) -> _dt.datetime | None:
             return None
 
 
-def reminder_due(raw: str | None, tz: ZoneInfo, all_day: bool = False) -> dict[str, Any]:
+def reminder_due(
+    raw: str | None, tz: ZoneInfo, all_day: bool = False
+) -> dict[str, Any]:
     """Resolve a reminder's raw due timestamp.
 
     Returns `{"due_iso", "due_local", "all_day"}`. The `all_day` flag is taken
@@ -174,12 +176,3 @@ def reminder_due(raw: str | None, tz: ZoneInfo, all_day: bool = False) -> dict[s
     if local is None:
         return {"due_iso": None, "due_local": None, "all_day": False}
     return {"due_iso": str(raw), "due_local": fmt_iso(local), "all_day": False}
-
-
-def is_overdue(
-    due_dt: _dt.datetime | None, now: _dt.datetime, all_day: bool
-) -> bool:
-    """True when a timed task is past due (all-day tasks are never overdue)."""
-    if all_day or due_dt is None:
-        return False
-    return due_dt < now

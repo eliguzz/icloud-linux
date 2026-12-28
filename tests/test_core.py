@@ -11,17 +11,20 @@ import io
 import logging
 import os
 import tempfile
+import threading
 import time
 import tomllib
 import unittest
+from importlib.util import find_spec
 from unittest import mock
 from zoneinfo import ZoneInfo
 
 from icloud_linux import calendar as cal
 from icloud_linux import contacts as con
+from icloud_linux import notes as notes_mod
 from icloud_linux import reminders as rem
 from icloud_linux.config import Config, load_config, save_config
-from icloud_linux.reminders import Cache, _DOW_TO_WIRE, _FREQ_TO_WIRE
+from icloud_linux.reminders import _DOW_TO_WIRE, _FREQ_TO_WIRE, Cache
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EST = ZoneInfo("America/New_York")
@@ -29,13 +32,28 @@ EST = ZoneInfo("America/New_York")
 
 class TestCalendarTz(unittest.TestCase):
     def test_parse_offset_strings(self):
-        self.assertEqual(cal._parse_tz_name("UTC-05:00"), _dt.timezone(_dt.timedelta(hours=-5)))
-        self.assertEqual(cal._parse_tz_name("-05:00"), _dt.timezone(_dt.timedelta(hours=-5)))
-        self.assertEqual(cal._parse_tz_name("+05:30"), _dt.timezone(_dt.timedelta(hours=5, minutes=30)))
-        self.assertEqual(cal._parse_tz_name("UTC+5"), _dt.timezone(_dt.timedelta(hours=5)))
+        self.assertEqual(
+            cal._parse_tz_name("UTC-05:00"),
+            _dt.timezone(_dt.timedelta(hours=-5)),
+        )
+        self.assertEqual(
+            cal._parse_tz_name("-05:00"),
+            _dt.timezone(_dt.timedelta(hours=-5)),
+        )
+        self.assertEqual(
+            cal._parse_tz_name("+05:30"),
+            _dt.timezone(_dt.timedelta(hours=5, minutes=30)),
+        )
+        self.assertEqual(
+            cal._parse_tz_name("UTC+5"),
+            _dt.timezone(_dt.timedelta(hours=5)),
+        )
 
     def test_parse_iana(self):
-        self.assertEqual(cal._parse_tz_name("America/New_York"), ZoneInfo("America/New_York"))
+        self.assertEqual(
+            cal._parse_tz_name("America/New_York"),
+            ZoneInfo("America/New_York"),
+        )
 
     def test_parse_garbage_is_none(self):
         self.assertIsNone(cal._parse_tz_name("garbage"))
@@ -44,8 +62,14 @@ class TestCalendarTz(unittest.TestCase):
 
     def test_event_tz_falls_back(self):
         default = ZoneInfo("America/New_York")
-        self.assertEqual(cal._event_tz({"tz": "UTC-05:00"}, default), _dt.timezone(_dt.timedelta(hours=-5)))
-        self.assertEqual(cal._event_tz({"tz": "America/New_York"}, default), ZoneInfo("America/New_York"))
+        self.assertEqual(
+            cal._event_tz({"tz": "UTC-05:00"}, default),
+            _dt.timezone(_dt.timedelta(hours=-5)),
+        )
+        self.assertEqual(
+            cal._event_tz({"tz": "America/New_York"}, default),
+            ZoneInfo("America/New_York"),
+        )
         self.assertEqual(cal._event_tz({}, default), default)
         self.assertEqual(cal._event_tz({"tz": "garbage"}, default), default)
 
@@ -57,7 +81,10 @@ class TestCache(unittest.TestCase):
 
     def test_upsert_replaces_and_appends(self):
         self.cache.write({"scope": "all_incomplete", "count": 2,
-                          "reminders": [{"id": "A", "title": "x"}, {"id": "B", "title": "y"}]})
+                          "reminders": [
+                              {"id": "A", "title": "x"},
+                              {"id": "B", "title": "y"},
+                          ]})
         self.cache.upsert({"id": "A", "title": "x-edited"})
         d = self.cache.read()
         self.assertEqual(d["count"], 2)
@@ -84,7 +111,9 @@ class TestContacts(unittest.TestCase):
         self.assertEqual(con._name({}), "(no name)")
 
     def test_serialize_includes_company_name(self):
-        out = con.serialize_contact({"contactId": "1", "organization": "Acme", "isCompany": True})
+        out = con.serialize_contact(
+            {"contactId": "1", "organization": "Acme", "isCompany": True}
+        )
         self.assertEqual(out["company_name"], "Acme")
         self.assertTrue(out["company"])
 
@@ -260,6 +289,7 @@ class TestRefreshCacheSwallowsErrors(unittest.TestCase):
         self.assertEqual(out["changed"], ["title"])
 
 
+@unittest.skipUnless(find_spec("pyicloud"), "requires pyicloud")
 class TestAddEventFixedOffset(unittest.TestCase):
     """Fix 5: a fixed-offset start is saved in the session timezone, not the offset."""
 
@@ -296,6 +326,9 @@ class TestGetAgendaRescans(unittest.TestCase):
 
     def _api(self, due):
         class FakeCalendar:
+            def get_calendars(self, as_objs=False):
+                return [{"title": "Work", "guid": "g1"}]
+
             def get_events(self, from_dt, to_dt):
                 return []
 
@@ -467,7 +500,7 @@ class TestDueTimezoneConversion(unittest.TestCase):
 
     def test_add_reminder_utc(self):
         api = _FakeAPI()
-        due = _dt.datetime(2027, 1, 5, 15, 0, tzinfo=_dt.timezone.utc)
+        due = _dt.datetime(2027, 1, 5, 15, 0, tzinfo=_dt.UTC)
         rem.add_reminder(api, list_name="Reminders", title="t", due=due,
                          notes=None, tz=EST)
         kw = api.reminders.created[0]
@@ -488,7 +521,7 @@ class TestAllDayFromModel(unittest.TestCase):
 
     def test_all_day_true_from_field(self):
         r = _FakeReminder("R1", "t", due_date=_dt.datetime(2027, 1, 5, 0, 0,
-                          tzinfo=_dt.timezone.utc), all_day=True)
+                          tzinfo=_dt.UTC), all_day=True)
         out = rem.serialize_reminder(r, EST, "Reminders")
         self.assertTrue(out["all_day"])
 
@@ -503,7 +536,9 @@ class TestAllDayFromModel(unittest.TestCase):
         cache = Cache(os.path.join(tempfile.mkdtemp(), "c.json"))
         noon = _dt.datetime.now(EST).replace(hour=12, minute=0, second=0, microsecond=0)
         cache.write({"scope": "all_incomplete", "count": 1,
-                     "reminders": [_cached(noon.isoformat(), all_day=True, title="allday")],
+                     "reminders": [
+                         _cached(noon.isoformat(), all_day=True, title="allday")
+                     ],
                      "scanned_at": time.time()})
         api = _FakeAPI()
         out = rem.get_agenda(api, range_name="today", tz=EST, cache=cache)
@@ -518,7 +553,7 @@ class TestAllDayKeepsDate(unittest.TestCase):
         # Apple stores all-day reminders at UTC midnight of the date
         r = _FakeReminder("R1", "t",
                           due_date=_dt.datetime(2027, 1, 5, 0, 0,
-                                                tzinfo=_dt.timezone.utc),
+                                                tzinfo=_dt.UTC),
                           all_day=True)
         out = rem.serialize_reminder(r, EST, "Reminders")
         self.assertTrue(out["due_local"].startswith("2027-01-05"),
@@ -529,14 +564,18 @@ class TestTimedKeepsTimeAndOverdue(unittest.TestCase):
     """Fix 4: a timed 7pm reminder keeps its time and can go overdue."""
 
     def test_keeps_time(self):
-        today = _dt.datetime.now(EST).replace(hour=19, minute=0, second=0, microsecond=0)
+        today = _dt.datetime.now(EST).replace(
+            hour=19, minute=0, second=0, microsecond=0
+        )
         r = _FakeReminder("R1", "t", due_date=today, all_day=False)
         out = rem.serialize_reminder(r, EST, "Reminders")
         self.assertEqual(out["due_time"], "19:00")
         self.assertFalse(out["all_day"])
 
     def test_can_go_overdue(self):
-        today_mid = _dt.datetime.now(EST).replace(hour=0, minute=0, second=0, microsecond=0)
+        today_mid = _dt.datetime.now(EST).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
         yesterday_7pm = (today_mid - _dt.timedelta(days=1)).replace(hour=19)
         cache = Cache(os.path.join(tempfile.mkdtemp(), "c.json"))
         cache.write({"scope": "all_incomplete", "count": 1,
@@ -550,7 +589,9 @@ class TestAgendaIncludesOverdueEarlierDays(unittest.TestCase):
     """Fix 5: today's agenda includes incomplete reminders overdue from earlier."""
 
     def test_overdue_from_yesterday_included(self):
-        today_mid = _dt.datetime.now(EST).replace(hour=0, minute=0, second=0, microsecond=0)
+        today_mid = _dt.datetime.now(EST).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
         yesterday = (today_mid - _dt.timedelta(days=2)).replace(hour=19)
         cache = Cache(os.path.join(tempfile.mkdtemp(), "c.json"))
         cache.write({"scope": "all_incomplete", "count": 1,
@@ -563,7 +604,8 @@ class TestAgendaIncludesOverdueEarlierDays(unittest.TestCase):
 
 
 class TestEventsOverlapWindow(unittest.TestCase):
-    """Fix 6: events overlapping the window are included, not just those starting in it."""
+    """Fix 6: events overlapping the window are included, not just those
+    starting in it."""
 
     def test_spanning_event_included(self):
         # event 08:00-12:00 spans a 10:00-11:00 window
@@ -586,10 +628,13 @@ class TestEventsOverlapWindow(unittest.TestCase):
 
 
 class TestAgendaRescanFailureStale(unittest.TestCase):
-    """Fix 7: a failed rescan still returns events + old cached reminders, flagged stale."""
+    """Fix 7: a failed rescan still returns events + old cached reminders,
+    flagged stale."""
 
     def test_stale_cache_returned_on_rescan_failure(self):
-        today_mid = _dt.datetime.now(EST).replace(hour=12, minute=0, second=0, microsecond=0)
+        today_mid = _dt.datetime.now(EST).replace(
+            hour=12, minute=0, second=0, microsecond=0
+        )
         cache = Cache(os.path.join(tempfile.mkdtemp(), "c.json"))
         cache.write({"scope": "all_incomplete", "count": 1,
                      "reminders": [_cached(today_mid.isoformat(), title="cached task")],
@@ -604,7 +649,8 @@ class TestAgendaRescanFailureStale(unittest.TestCase):
 
 
 class TestUpdateReminderListLookupFailure(unittest.TestCase):
-    """Fix 8: update_reminder returns success if the list-name lookup fails after the write."""
+    """Fix 8: update_reminder returns success if the list-name lookup fails
+    after the write."""
 
     def test_success_when_list_lookup_fails(self):
         r = _FakeReminder("R1", "task")
@@ -652,15 +698,22 @@ class TestAgendaTomorrowOnlyOwnDay(unittest.TestCase):
         return cache
 
     def test_tomorrow_excludes_earlier_overdue(self):
-        today_mid = _dt.datetime.now(EST).replace(hour=0, minute=0, second=0, microsecond=0)
+        today_mid = _dt.datetime.now(EST).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
         yesterday = (today_mid - _dt.timedelta(days=1)).isoformat()
         tomorrow = (today_mid + _dt.timedelta(days=1)).isoformat()
-        cache = self._cache(_cached(yesterday, title="old"), _cached(tomorrow, title="tomorrow task"))
+        cache = self._cache(
+            _cached(yesterday, title="old"),
+            _cached(tomorrow, title="tomorrow task"),
+        )
         out = rem.get_agenda(_FakeAPI(), range_name="tomorrow", tz=EST, cache=cache)
         self.assertEqual([t["title"] for t in out["tasks_due"]], ["tomorrow task"])
 
     def test_today_includes_earlier_overdue(self):
-        today_mid = _dt.datetime.now(EST).replace(hour=0, minute=0, second=0, microsecond=0)
+        today_mid = _dt.datetime.now(EST).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
         yesterday = (today_mid - _dt.timedelta(days=1)).isoformat()
         cache = self._cache(_cached(yesterday, title="old"))
         out = rem.get_agenda(_FakeAPI(), range_name="today", tz=EST, cache=cache)
@@ -672,7 +725,9 @@ class TestAllDayOverdueByDate(unittest.TestCase):
     """Fix 3: an all-day task is overdue when its date is before today, not on it."""
 
     def test_all_day_overdue_when_past_and_not_when_today(self):
-        today_mid = _dt.datetime.now(EST).replace(hour=0, minute=0, second=0, microsecond=0)
+        today_mid = _dt.datetime.now(EST).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
         yesterday = (today_mid - _dt.timedelta(days=1)).isoformat()
         today = today_mid.isoformat()
         cache = Cache(os.path.join(tempfile.mkdtemp(), "c.json"))
@@ -785,6 +840,7 @@ class TestSubtasksScanOneList(unittest.TestCase):
         self.assertEqual(sorted(s["id"] for s in out["subtasks"]), ["C1", "C2"])
 
 
+@unittest.skipUnless(find_spec("mcp"), "requires mcp")
 class TestToolLogging(unittest.TestCase):
     """mcp.call_tool runs the @_logged wrapper: one log line per call."""
 
@@ -836,6 +892,435 @@ class TestToolLogging(unittest.TestCase):
         # the error detail is not echoed into the log line
         self.assertNotIn("needs_login", lines[0])
         self.assertNotIn("no session", lines[0])
+
+
+class TestCacheAtomicWrites(unittest.TestCase):
+    """Phase 1: concurrent upsert/drop must not tear the cache file."""
+
+    def test_concurrent_upsert_drop_leaves_valid_cache(self):
+        d = tempfile.mkdtemp()
+        cache = Cache(os.path.join(d, "c.json"))
+        cache.write({"scope": "all_incomplete", "count": 50,
+                     "reminders": [{"id": f"R{i}", "title": f"t{i}"}
+                                   for i in range(50)],
+                     "scanned_at": time.time()})
+        errors: list[Exception] = []
+
+        def worker(n):
+            try:
+                for i in range(30):
+                    cache.upsert({"id": f"new{n}", "title": f"n{n}-{i}"})
+                    cache.drop(f"R{(n * 7 + i) % 50}")
+            except Exception as exc:  # pragma: no cover
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        data = cache.read()
+        self.assertIsNotNone(data, "cache must still be valid JSON")
+        ids = [r["id"] for r in data["reminders"]]
+        self.assertEqual(len(ids), len(set(ids)), "duplicate ids after races")
+        self.assertEqual(data["count"], len(data["reminders"]))
+        stray = [f for f in os.listdir(d) if f != "c.json"]
+        self.assertEqual(stray, [], f"stray temp files left behind: {stray}")
+
+
+class TestCacheHitHonorsLimit(unittest.TestCase):
+    """Phase 1: a fresh cache hit must apply limit, not return everything."""
+
+    def test_limit_applied_on_cache_hit(self):
+        d = tempfile.mkdtemp()
+        cache = Cache(os.path.join(d, "c.json"))
+        cache.write({"scope": "all_incomplete", "count": 5,
+                     "reminders": [{"id": f"R{i}", "title": f"t{i}"}
+                                   for i in range(5)],
+                     "scanned_at": time.time()})
+        out = rem.get_reminders(None, list_name=None, tz=EST, cache=cache,
+                                limit=2)
+        self.assertTrue(out["cached"])
+        self.assertEqual(out["count"], 2)
+        self.assertEqual(len(out["reminders"]), 2)
+
+
+class TestAllDayToggleWithoutDueStripsTime(unittest.TestCase):
+    """Phase 1: toggling all_day=True without a due strips the time of day."""
+
+    def test_timed_due_becomes_midnight_in_session_zone(self):
+        r = _FakeReminder("R1", "task",
+                          due_date=_dt.datetime(2027, 1, 5, 14, 30, tzinfo=EST))
+        api = _FakeAPI(reminders=_FakeReminders(reminders=[r]))
+        out = rem.update_reminder(api, reminder_id="R1", all_day=True, tz=EST)
+        self.assertEqual(r.due_date.hour, 0)
+        self.assertEqual(r.due_date.minute, 0)
+        self.assertEqual(r.due_date.day, 5)
+        self.assertEqual(r.time_zone, "America/New_York")
+        self.assertIn("due", out["changed"])
+
+    def test_utc_evening_due_keeps_local_date(self):
+        # 2027-01-06T02:00Z is 2027-01-05 21:00 in New York: the stored date
+        # must stay the 5th, not shift to the 6th.
+        r = _FakeReminder("R1", "task",
+                          due_date=_dt.datetime.fromisoformat(
+                              "2027-01-06T02:00:00+00:00"))
+        api = _FakeAPI(reminders=_FakeReminders(reminders=[r]))
+        rem.update_reminder(api, reminder_id="R1", all_day=True, tz=EST)
+        self.assertEqual((r.due_date.year, r.due_date.month, r.due_date.day),
+                         (2027, 1, 5))
+        self.assertEqual(r.due_date.hour, 0)
+        self.assertEqual(r.time_zone, "America/New_York")
+
+
+class TestGetContactEmptyGuard(unittest.TestCase):
+    """Phase 1: an empty id_or_name must not match the first company-less
+    contact."""
+
+    def test_empty_and_blank_raise_not_found(self):
+        class FakeContacts:
+            all = [
+                {"contactId": "1", "firstName": "Josh", "lastName": "G"},
+                {"contactId": "2", "organization": "Acme Corp"},
+            ]
+
+        class FakeAPI:
+            contacts = FakeContacts()
+
+        for q in ("", "   "):
+            with self.assertRaises(con.NotFoundError):
+                con.get_contact(FakeAPI(), id_or_name=q)
+
+
+class _NotesFolder:
+    def __init__(self, id, name):
+        self.id = id
+        self.name = name
+
+
+class _NotesNote:
+    def __init__(self, id, folder):
+        self.id = id
+        self.folder_name = folder
+        self.title = "note"
+        self.text = "body text"
+        self.is_locked = False
+
+
+class _NotesAPI:
+    """Fake notes service with one allowed folder (Work) and one not (Secret)."""
+
+    def __init__(self):
+        self.queried = []
+
+    def folders(self):
+        return [_NotesFolder("F1", "Work"), _NotesFolder("F2", "Secret")]
+
+    def in_folder(self, fid, limit=None):
+        self.queried.append(fid)
+        if fid == "F2":
+            return [_NotesNote("N2", "Secret")]
+        return [_NotesNote("N1", "Work")]
+
+    def get(self, nid):
+        return _NotesNote(nid, "Work")
+
+
+class TestNotesGetSkipsDisallowedFolders(unittest.TestCase):
+    """Phase 1: notes_get only queries allowlisted folders."""
+
+    def test_disallowed_folder_never_queried(self):
+        cfg = Config(notes_enabled=True, notes_allowed_folders=["Work"])
+        api_notes = _NotesAPI()
+
+        class _API:
+            notes = api_notes
+
+        with self.assertRaises(notes_mod.NotFoundError):
+            notes_mod.notes_get(_API(), cfg, note_id="N2", tz=EST)
+        self.assertEqual(api_notes.queried, ["F1"])
+
+    def test_allowed_note_returned(self):
+        cfg = Config(notes_enabled=True, notes_allowed_folders=["Work"])
+        api_notes = _NotesAPI()
+
+        class _API:
+            notes = api_notes
+
+        out = notes_mod.notes_get(_API(), cfg, note_id="N1", tz=EST)
+        self.assertEqual(out["text"], "body text")
+        self.assertEqual(out["folder"], "Work")
+
+    def test_empty_allowlist_fails_fast(self):
+        class _Notes:
+            def folders(self):
+                raise AssertionError("folders must not be consulted")
+
+        class _API:
+            notes = _Notes()
+
+        cfg = Config(notes_enabled=True, notes_allowed_folders=[])
+        with self.assertRaises(notes_mod.NotFoundError):
+            notes_mod.notes_get(_API(), cfg, note_id="N1", tz=EST)
+
+
+@unittest.skipUnless(find_spec("mcp"), "requires mcp")
+class TestSessionCache(unittest.TestCase):
+    """Phase 2: the MCP server caches the session and reloads on disk changes."""
+
+    def setUp(self):
+        from icloud_linux import mcp_server
+        self.ms = mcp_server
+        mcp_server._invalidate_session()
+        self.addCleanup(mcp_server._invalidate_session)
+        self.dir = tempfile.mkdtemp()
+        self.cfg_path = os.path.join(self.dir, "config.toml")
+        with open(self.cfg_path, "w") as fh:
+            fh.write('apple_id = "me@example.com"\n')
+        self.session_dir = os.path.join(self.dir, "session")
+        os.makedirs(self.session_dir)
+        self.cfg = Config(apple_id="me@example.com", session_dir=self.session_dir,
+                          path=self.cfg_path)
+
+    def _patched(self, calls, sess):
+        from unittest import mock
+        return (
+            mock.patch.object(self.ms, "load_config", return_value=self.cfg),
+            mock.patch("icloud_linux.client.connect",
+                       side_effect=lambda c: calls.append(c) or sess),
+        )
+
+    def test_consecutive_calls_reuse_session(self):
+        calls, sess = [], object()
+        p1, p2 = self._patched(calls, sess)
+        with p1, p2:
+            s1 = self.ms._get_session()
+            s2 = self.ms._get_session()
+        self.assertIs(s1, sess)
+        self.assertIs(s2, sess)
+        self.assertEqual(len(calls), 1)
+
+    def test_session_dir_file_change_triggers_reload(self):
+        calls, sess = [], object()
+        p1, p2 = self._patched(calls, sess)
+        cookie = os.path.join(self.session_dir, "cookies.db")
+        with p1, p2:
+            self.ms._get_session()
+            self.assertEqual(len(calls), 1)
+            with open(cookie, "w") as fh:  # new file: fingerprint changes
+                fh.write("v1")
+            self.ms._get_session()
+            self.assertEqual(len(calls), 2)
+            time.sleep(0.01)
+            with open(cookie, "w") as fh:  # overwrite: mtime changes
+                fh.write("v2-longer")
+            self.ms._get_session()
+            self.assertEqual(len(calls), 3)
+
+    def test_config_change_triggers_reload(self):
+        calls, sess = [], object()
+        p1, p2 = self._patched(calls, sess)
+        with p1, p2:
+            self.ms._get_session()
+            time.sleep(0.01)
+            with open(self.cfg_path, "a") as fh:
+                fh.write("# touched\n")
+            self.ms._get_session()
+        self.assertEqual(len(calls), 2)
+
+    def test_auth_error_invalidates_and_retries_once(self):
+        calls, sess = [], object()
+        p1, p2 = self._patched(calls, sess)
+        state = {"n": 0}
+
+        def fn(session, **kw):
+            state["n"] += 1
+            if state["n"] == 1:
+                raise RuntimeError("HTTP 401 Unauthorized")
+            return {"ok": True}
+
+        with p1, p2:
+            out = self.ms._run(fn)
+        self.assertIn('"ok": true', out)
+        self.assertEqual(state["n"], 2)
+        self.assertEqual(len(calls), 2)  # session was dropped and reconnected
+
+
+_PHONE_EMAIL_CONTACTS = [
+    {"contactId": "1", "firstName": "Josh", "lastName": "G",
+     "phones": [{"field": "+1 (240) 555-1234"}],
+     "emails": [{"field": "josh@example.com"}]},
+    {"contactId": "2", "firstName": "Ray", "lastName": "P",
+     "phones": [{"field": "240-555-9999"}]},
+]
+
+
+class _PhoneEmailContacts:
+    all = _PHONE_EMAIL_CONTACTS
+
+
+class _PhoneEmailAPI:
+    contacts = _PhoneEmailContacts()
+
+
+class TestContactsPhoneEmail(unittest.TestCase):
+    """Phase 2: contacts match by phone and email; the TTL cache reuses the list."""
+
+    def test_phone_matches(self):
+        for q, want in (("+1 (240) 555-1234", ["1"]),
+                        ("2405551234", ["1"]),
+                        ("240-555-9999", ["2"])):
+            res = con.list_contacts(_PhoneEmailAPI(), search=q)
+            self.assertEqual([c["id"] for c in res["contacts"]], want, q)
+
+    def test_email_substring_matches(self):
+        res = con.list_contacts(_PhoneEmailAPI(), search="OSH@EXAMPLE")
+        self.assertEqual([c["id"] for c in res["contacts"]], ["1"])
+
+    def test_non_phone_query_does_not_match_phones(self):
+        res = con.list_contacts(_PhoneEmailAPI(), search="Bob 2")
+        self.assertEqual(res["count"], 0)
+
+    def test_get_contact_by_phone(self):
+        out = con.get_contact(_PhoneEmailAPI(), id_or_name="(240) 555-9999")
+        self.assertEqual(out["contact"]["id"], "2")
+
+    def test_ttl_cache_reuses_list_within_ttl(self):
+        cache = con.ContactsCache(ttl=60)
+        calls = []
+
+        class CountingContacts:
+            @property
+            def all(self):
+                calls.append(1)
+                return _PHONE_EMAIL_CONTACTS
+
+        class CountingAPI:
+            contacts = CountingContacts()
+
+        con.list_contacts(CountingAPI(), cache=cache)
+        con.list_contacts(CountingAPI(), cache=cache)
+        self.assertEqual(len(calls), 1)
+
+
+class TestCalendarNameAndDescription(unittest.TestCase):
+    """Phase 2: events carry calendar_name and description."""
+
+    def test_list_events_adds_calendar_name_and_description(self):
+        ev = {"guid": "g1", "title": "Standup", "pGuid": "c1",
+              "tz": "America/New_York", "allDay": False, "location": "",
+              "description": "daily sync",
+              "startDate": [0, 2027, 1, 5, 9, 0],
+              "endDate": [0, 2027, 1, 5, 9, 30]}
+
+        class FakeCal:
+            def get_calendars(self, as_objs=False):
+                return [{"title": "Work", "guid": "c1"}]
+
+            def get_events(self, from_dt, to_dt):
+                return [ev]
+
+        class FakeAPI:
+            calendar = FakeCal()
+
+        frm = _dt.datetime(2027, 1, 5, 0, 0, tzinfo=EST)
+        to = _dt.datetime(2027, 1, 6, 0, 0, tzinfo=EST)
+        out = cal.list_events(FakeAPI(), frm, to, EST)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["calendar"], "c1")
+        self.assertEqual(out[0]["calendar_name"], "Work")
+        self.assertEqual(out[0]["description"], "daily sync")
+
+    @unittest.skipUnless(find_spec("pyicloud"), "requires pyicloud")
+    def test_add_event_all_day_and_description(self):
+        captured = {}
+
+        class FakeCal:
+            def get_calendars(self, as_objs=False):
+                return [{"title": "Work", "guid": "c1"}]
+
+            def add_event(self, ev):
+                captured["ev"] = ev
+
+        class FakeAPI:
+            calendar = FakeCal()
+
+        start = _dt.datetime(2027, 1, 5, 14, 30, tzinfo=EST)
+        out = cal.add_event(FakeAPI(), calendar="Work", title="Offsite",
+                            start=start, end=None, location=None, tz=EST,
+                            all_day=True, description="bring laptop")
+        ev = captured["ev"]
+        self.assertTrue(ev.all_day)
+        self.assertEqual(ev.description, "bring laptop")
+        # start normalized to midnight, end defaults to the next day
+        self.assertEqual((ev.start_date.hour, ev.start_date.minute), (0, 0))
+        self.assertEqual(ev.start_date.day, 5)
+        self.assertEqual((ev.end_date.day, ev.end_date.hour), (6, 0))
+        self.assertTrue(out["all_day"])
+        self.assertEqual(out["description"], "bring laptop")
+
+
+class TestReminderFilters(unittest.TestCase):
+    """Phase 2: get_reminders filters, and filtered scans never poison the cache."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.cache = Cache(os.path.join(self.dir, "c.json"))
+        self.rems = [
+            _FakeReminder("R1", "Buy milk"),
+            _FakeReminder("R2", "Call dentist",
+                          due_date=_dt.datetime(2027, 1, 5, 10, 0, tzinfo=EST),
+                          flagged=True),
+            _FakeReminder("R3", "Pay rent",
+                          due_date=_dt.datetime(2027, 1, 6, 9, 0, tzinfo=EST),
+                          desc="landlord A"),
+        ]
+        self.api = _FakeAPI(reminders=_FakeReminders(reminders=self.rems))
+
+    def _ids(self, out):
+        return sorted(r["id"] for r in out["reminders"])
+
+    def test_search_matches_title_and_notes(self):
+        out = rem.get_reminders(self.api, tz=EST, cache=self.cache,
+                                search="dentist")
+        self.assertEqual(self._ids(out), ["R2"])
+        out = rem.get_reminders(self.api, tz=EST, cache=self.cache,
+                                search="landlord")
+        self.assertEqual(self._ids(out), ["R3"])
+
+    def test_flagged_filter(self):
+        out = rem.get_reminders(self.api, tz=EST, cache=self.cache,
+                                flagged=True)
+        self.assertEqual(self._ids(out), ["R2"])
+        out = rem.get_reminders(self.api, tz=EST, cache=self.cache,
+                                flagged=False)
+        self.assertEqual(self._ids(out), ["R1", "R3"])
+
+    def test_due_window_half_open_and_excludes_no_due(self):
+        out = rem.get_reminders(self.api, tz=EST, cache=self.cache,
+                                due_after="2027-01-05T10:00:00")
+        self.assertEqual(self._ids(out), ["R2", "R3"])  # inclusive
+        out = rem.get_reminders(self.api, tz=EST, cache=self.cache,
+                                due_before="2027-01-06T09:00:00")
+        self.assertEqual(self._ids(out), ["R2"])  # exclusive, R1 has no due
+        out = rem.get_reminders(self.api, tz=EST, cache=self.cache,
+                                due_after="2027-01-05T10:00:00",
+                                due_before="2027-01-06T09:00:00")
+        self.assertEqual(self._ids(out), ["R2"])
+
+    def test_filtered_scan_caches_full_list_and_hits_filter_same(self):
+        out = rem.get_reminders(self.api, tz=EST, cache=self.cache,
+                                search="dentist", limit=5)
+        self.assertFalse(out["cached"])
+        self.assertEqual(self._ids(out), ["R2"])
+        cached = self.cache.read()
+        self.assertEqual(sorted(r["id"] for r in cached["reminders"]),
+                         ["R1", "R2", "R3"])  # complete unfiltered list cached
+        out2 = rem.get_reminders(self.api, tz=EST, cache=self.cache,
+                                 search="dentist", limit=5)
+        self.assertTrue(out2["cached"])
+        self.assertEqual(self._ids(out2), ["R2"])
 
 
 if __name__ == "__main__":

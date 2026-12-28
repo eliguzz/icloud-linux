@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import datetime as _dt
 import getpass
-from typing import Any, Callable, Literal
+from collections.abc import Callable
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from . import calendar as _calendar
@@ -39,10 +40,15 @@ class Session:
         self.tz = tz
         self.config = config
         self._cache = Cache()
+        self._contacts_cache = _contacts.ContactsCache()
 
     @property
     def cache(self) -> Cache:
         return self._cache
+
+    @property
+    def contacts_cache(self) -> _contacts.ContactsCache:
+        return self._contacts_cache
 
 
 # --------------------------------------------------------------------------- #
@@ -223,6 +229,8 @@ def add_event(
     start: str | _dt.datetime,
     end: str | _dt.datetime | None = None,
     location: str | None = None,
+    all_day: bool = False,
+    description: str | None = None,
 ) -> dict[str, Any]:
     """Create a calendar event."""
     tz = session.tz
@@ -234,6 +242,8 @@ def add_event(
         end=_resolve_dt(end, tz),
         location=location,
         tz=tz,
+        all_day=all_day,
+        description=description,
     )
     return {"ok": True, "created": created}
 
@@ -276,8 +286,17 @@ def get_reminders(
     status: Literal["incomplete", "completed", "all"] = "incomplete",
     limit: int | None = None,
     refresh: bool = False,
+    search: str | None = None,
+    flagged: bool | None = None,
+    due_before: str | _dt.datetime | None = None,
+    due_after: str | _dt.datetime | None = None,
 ) -> dict[str, Any]:
-    """Fetch reminders (cached when scanning all lists)."""
+    """Fetch reminders (cached when scanning all lists).
+
+    `search` matches title or notes (case-insensitive substring); `flagged`
+    filters by the flagged boolean; `due_after`/`due_before` keep reminders
+    whose due date is in the half-open window [due_after, due_before).
+    """
     return _reminders.get_reminders(
         session.api,
         list_name=list_name,
@@ -286,6 +305,10 @@ def get_reminders(
         tz=session.tz,
         cache=session.cache,
         refresh=refresh,
+        search=search,
+        flagged=flagged,
+        due_before=due_before,
+        due_after=due_after,
     )
 
 
@@ -498,7 +521,8 @@ def list_contacts(
     """List contacts, optionally filtered by a name substring."""
     _guard_contacts(session)
     return _contacts.list_contacts(
-        session.api, search=search, limit=limit, sort=sort
+        session.api, search=search, limit=limit, sort=sort,
+        cache=session.contacts_cache,
     )
 
 
@@ -507,13 +531,15 @@ def search_contacts(
 ) -> dict[str, Any]:
     """Search contacts by name substring (case-insensitive)."""
     _guard_contacts(session)
-    return _contacts.search_contacts(session.api, query=query, limit=limit)
+    return _contacts.search_contacts(session.api, query=query, limit=limit,
+                                     cache=session.contacts_cache)
 
 
 def get_contact(session: Session, *, id_or_name: str) -> dict[str, Any]:
     """Fetch one contact by contactId or exact name."""
     _guard_contacts(session)
-    return _contacts.get_contact(session.api, id_or_name=id_or_name)
+    return _contacts.get_contact(session.api, id_or_name=id_or_name,
+                                 cache=session.contacts_cache)
 
 
 def me_card(session: Session) -> dict[str, Any]:

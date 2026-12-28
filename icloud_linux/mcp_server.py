@@ -31,7 +31,9 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import os
 import sys
+import threading
 import time
 from typing import Any
 
@@ -64,21 +66,82 @@ logger = logging.getLogger("icloud-linux-mcp")
 
 
 # --------------------------------------------------------------------------- #
-# Session handling: lazy, non-interactive, re-checked per call
+# Session handling: lazy, non-interactive, cached with a disk fingerprint
 # --------------------------------------------------------------------------- #
+
+_SESSION: Any = None
+_SESSION_FP: tuple = ()
+_SESSION_LOCK = threading.Lock()
+
+
+def _session_fingerprint(cfg: Config) -> tuple:
+    """(config.toml mtime, newest session-dir file mtime, apple_id).
+
+    The fingerprint covers the config file itself and every file inside the
+    session directory, because overwriting an existing cookie file does not
+    update the parent directory's mtime. A change to either (e.g. after
+    `icloud-linux login` in another process, or editing config.toml) drops
+    the cached session and reconnects.
+    """
+    cfg_mtime = 0.0
+    try:
+        if cfg.path and os.path.exists(cfg.path):
+            cfg_mtime = os.path.getmtime(cfg.path)
+    except OSError:
+        pass
+    newest = 0.0
+    try:
+        for name in os.listdir(cfg.session_dir):
+            try:
+                newest = max(
+                    newest,
+                    os.path.getmtime(os.path.join(cfg.session_dir, name)),
+                )
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return (cfg_mtime, newest, cfg.apple_id)
 
 
 def _get_session() -> Any:
-    """Connect non-interactively from the saved session.
+    """Return the cached session, reconnecting when the config or cookies change.
 
     Raises `NeedsLoginError` (code `needs_login`) when the session is
     missing or expired; tools translate that into a JSON error telling the
     owner to run `icloud-linux login` (interactive 2FA can't run over stdio).
     """
+    global _SESSION, _SESSION_FP
     from . import client as _client
 
     cfg: Config = load_config()
-    return _client.connect(cfg)
+    fp = _session_fingerprint(cfg)
+    with _SESSION_LOCK:
+        if _SESSION is not None and _SESSION_FP == fp:
+            return _SESSION
+        sess = _client.connect(cfg)
+        _SESSION = sess
+        _SESSION_FP = fp
+        return sess
+
+
+def _invalidate_session() -> bool:
+    """Drop the cached session; True when one was dropped."""
+    global _SESSION, _SESSION_FP
+    with _SESSION_LOCK:
+        had = _SESSION is not None
+        _SESSION = None
+        _SESSION_FP = ()
+        return had
+
+
+def _is_auth_error(exc: Exception) -> bool:
+    """True for pyicloud auth failures and HTTP 401/421 responses."""
+    name = type(exc).__name__.lower()
+    if "auth" in name or "login" in name:
+        return True
+    s = str(exc)
+    return "401" in s or "421" in s
 
 
 def _emit(payload: Any) -> str:
@@ -91,19 +154,32 @@ def _run(fn: Any, /, **kwargs: Any) -> str:
 
     Any `ICloudLinuxError` (auth/needs-login, not-found, validation,
     notes-gating, and so on) is returned as a structured JSON error instead of
-    being raised, so the model always receives parseable output.
+    being raised, so the model always receives parseable output. An auth
+    failure mid-call invalidates the cached session and retries once.
     """
     from .formatting import ICloudLinuxError
 
-    try:
-        session = _get_session()
-        result = fn(session, **kwargs)
-        return _emit(result)
-    except ICloudLinuxError as exc:
-        return _emit(to_error_dict(exc))
-    except Exception as exc:  # unexpected failures -> generic JSON error
-        logger.exception("tool failed: %s", getattr(fn, "__name__", fn))
-        return _emit(to_error_dict(exc))
+    for attempt in (1, 2):
+        try:
+            session = _get_session()
+            result = fn(session, **kwargs)
+            return _emit(result)
+        except NeedsLoginError as exc:
+            if attempt == 1 and _invalidate_session():
+                continue
+            return _emit(to_error_dict(exc))
+        except ICloudLinuxError as exc:
+            if attempt == 1 and _is_auth_error(exc):
+                _invalidate_session()
+                continue
+            return _emit(to_error_dict(exc))
+        except Exception as exc:  # unexpected failures -> generic JSON error
+            if attempt == 1 and _is_auth_error(exc):
+                # raw pyicloud 401/421 surfacing as a plain exception
+                _invalidate_session()
+                continue
+            logger.exception("tool failed: %s", getattr(fn, "__name__", fn))
+            return _emit(to_error_dict(exc))
 
 
 def _logged(fn: Any) -> Any:
@@ -174,8 +250,9 @@ if FastMCP is not None:
             range: One of `today` (default), `tomorrow`, `week`, `month`.
 
         Returns JSON `{"range", "now", "events_count", "events",
-        "tasks_due_count", "tasks_due" (each with an `overdue` boolean,
-        suppressed for all-day tasks), "tasks_from_cache"}`. Times are
+        "tasks_due_count", "tasks_due" (each with an `overdue` boolean:
+        all-day tasks are overdue once their date has passed, timed tasks
+        once past their time), "tasks_from_cache"}`. Times are
         ISO-8601 strings in the configured timezone. Use this to see upcoming
         reminders quickly, since the all-lists reminders scan is slow.
         """
@@ -218,6 +295,8 @@ if FastMCP is not None:
         start: str,
         end: str | None = None,
         location: str | None = None,
+        all_day: bool = False,
+        description: str | None = None,
     ) -> str:
         """Create a calendar event (writes via CloudKit).
 
@@ -227,8 +306,12 @@ if FastMCP is not None:
             title: Event title.
             start: ISO-8601 start datetime, e.g. `2026-06-17T09:00:00`. A
                 naive value is interpreted in the configured timezone.
-            end: Optional ISO-8601 end datetime. Defaults to `start` + 1 hour.
+            end: Optional ISO-8601 end datetime. Defaults to `start` + 1 hour,
+                or the next day for all-day events.
             location: Optional location string.
+            all_day: Create an all-day event; the start is normalized to
+                midnight in the event's zone.
+            description: Optional event description.
 
         Returns JSON `{"ok": true, "created": Event}`.
         """
@@ -241,6 +324,8 @@ if FastMCP is not None:
             start=start,
             end=end,
             location=location,
+            all_day=all_day,
+            description=description,
         )
 
     @mcp.tool()
@@ -286,6 +371,10 @@ if FastMCP is not None:
         status: str = "incomplete",
         limit: int | None = None,
         refresh: bool = False,
+        search: str | None = None,
+        flagged: bool | None = None,
+        due_before: str | None = None,
+        due_after: str | None = None,
     ) -> str:
         """Fetch reminders, optionally filtered to one list (read-only).
 
@@ -298,6 +387,17 @@ if FastMCP is not None:
             limit: Optional maximum number of reminders to return.
             refresh: When scanning all lists, bypass the disk cache (TTL 1800s,
                 `incomplete` scope only) and re-scan.
+            search: Case-insensitive substring matched against title or notes.
+            flagged: Keep only flagged (`true`) or unflagged (`false`)
+                reminders; omit to keep both.
+            due_before: ISO datetime; keep reminders due strictly before it.
+                Reminders without a due date are excluded when this or
+                `due_after` is set.
+            due_after: ISO datetime; keep reminders due at or after it. The
+                window is half-open: [due_after, due_before).
+
+        Filters apply after caching: the disk cache always holds the complete
+        unfiltered scan, and cached results are filtered the same way.
 
         Returns JSON `{"list", "scope", "count", "cached", "reminders":
         [Reminder]}` where each Reminder is `{"id", "title", "notes",
@@ -312,6 +412,10 @@ if FastMCP is not None:
             status=status,
             limit=limit,
             refresh=refresh,
+            search=search,
+            flagged=flagged,
+            due_before=due_before,
+            due_after=due_after,
         )
 
     # ----------------------------- Reminders (W) --------------------------- #
@@ -604,9 +708,11 @@ if FastMCP is not None:
     def notes_get(note_id: str) -> str:
         """Read a single note's text (read-only, gated by config).
 
-        Gating: same deny-by-default rules as `notes_list` (errors
-        `notes_disabled` / `notes_folder_forbidden`). Locked notes return
-        `{"text": null, "locked": true}` rather than raising.
+        Gating: same deny-by-default rules as `notes_list` (error
+        `notes_disabled`). Only allowlisted folders are searched, so a note
+        outside the allowlist is reported as `not_found`, never as
+        forbidden. Locked notes return `{"text": null, "locked": true}`
+        rather than raising.
 
         Args:
             note_id: The note `id` (from `notes_list`). Unknown id ->
@@ -631,7 +737,9 @@ if FastMCP is not None:
 
         Args:
             search: Case-insensitive substring matched against the contact
-                name. Omit to list everyone.
+                name, email addresses, and — when the query is phone-like
+                (digits only after stripping + - ( ) . and spaces, at least 4
+                digits) — phone numbers. Omit to list everyone.
             limit: Maximum number of contacts to return.
             sort: `modified` (default — most recently changed first, which
                 surfaces active contacts over a decade of dormant ones) or
@@ -670,8 +778,9 @@ if FastMCP is not None:
         """Fetch one contact by contactId or exact name (read-only).
 
         Args:
-            id_or_name: The contact `id` (from `list_contacts`) or its exact
-                name. Not found -> error code `not_found`.
+            id_or_name: The contact `id` (from `list_contacts`), its exact
+                name, its company, an email substring, or a phone-like query
+                (see `list_contacts`). Not found -> error code `not_found`.
 
         Returns JSON `{"ok": true, "contact": Contact}`.
         """

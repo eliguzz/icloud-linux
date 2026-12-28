@@ -34,6 +34,7 @@ def block(chat, sender, date, text):
     return f"CHAT: {chat}\nFROM: {sender}\nDATE: {date}\nTEXT: {text}\n====\n"
 
 
+@unittest.skipIf(sys.platform == "win32", "uses POSIX fcntl")
 class BridgeTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

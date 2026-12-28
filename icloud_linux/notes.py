@@ -80,14 +80,24 @@ def notes_list(
 def notes_get(
     api: Any, config: Config, *, note_id: str, tz: ZoneInfo
 ) -> dict[str, Any]:
-    """Fetch a single note's text after enforcing the folder allowlist."""
+    """Fetch a single note's text after enforcing the folder allowlist.
+
+    Only allowlisted folders are searched, so a note outside the allowlist is
+    reported as not found rather than revealing that its id exists. An empty
+    allowlist fails fast with not found.
+    """
     _guard(config)
+    allowed = set(config.notes_allowed_folders)
+    if not allowed:
+        raise NotFoundError(f"note not found: {note_id}")
 
     # Determine the note's folder from summaries to enforce the allowlist.
     folder_name: str | None = None
     found = False
     for fld in api.notes.folders():
         fname = getattr(fld, "name", None)
+        if fname not in allowed:
+            continue
         for s in api.notes.in_folder(fld.id):
             if s.id == note_id:
                 folder_name = getattr(s, "folder_name", fname)
@@ -97,7 +107,6 @@ def notes_get(
             break
     if not found:
         raise NotFoundError(f"note not found: {note_id}")
-    _check_folder(config, folder_name)
 
     try:
         note = api.notes.get(note_id)

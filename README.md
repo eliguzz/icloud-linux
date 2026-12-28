@@ -1,44 +1,59 @@
 # icloud-linux
 
-[![CI](https://github.com/chesnokpeter/icloud-linux/actions/workflows/ci.yml/badge.svg)](https://github.com/chesnokpeter/icloud-linux/actions/workflows/ci.yml)
+[![CI](https://github.com/eliguzz/icloud-linux/actions/workflows/ci.yml/badge.svg)](https://github.com/eliguzz/icloud-linux/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Read and write your iCloud Calendar and Reminders, and read your Notes, from
-Linux.** No Mac required, and no EventKit, AppleScript, or iPhone-in-the-loop
-bridge.
+**Read and write your iCloud Calendar and Reminders, read your Notes and
+Contacts, from Linux.** No Mac required, and no EventKit, AppleScript, or
+iPhone-in-the-loop bridge.
 
 `icloud-linux` talks to iCloud / CloudKit directly over the network via
-[`pyicloud`](https://github.com/timlaing/pyicloud), and ships three ways to use
-it: a **Python library**, a **CLI** (`icloud-linux`), and a **Model Context
-Protocol (MCP) server** (`icloud-linux-mcp`) for Claude Desktop / Cursor /
-Cline. There is also a pointer for wiring it up as an agent skill.
+[`pyicloud`](https://github.com/timlaing/pyicloud), and ships four ways to use
+it: a **Python library**, a **CLI** (`icloud-linux`), a **stdio MCP server**
+(`icloud-linux-mcp`) for Claude Desktop / Cursor / Cline, and a **Dockerized
+streamable-HTTP MCP server** with a cached session and an unauthenticated
+`/health` probe. There is also a pointer for wiring it up as an agent skill,
+and an optional iPhone iMessage bridge example.
 
 Most "Apple Calendar/Reminders for agents" tools are macOS-only (they shell out
 to EventKit or AppleScript). The Linux-capable ones either cover calendar only
 (CalDAV can't reach Reminders, see below), write Reminders through an
 email -> iPhone-Shortcut relay, run through a hosted third-party proxy, or ship
 as a bare CLI with no agent surface. `icloud-linux` runs on a headless Linux
-box, covers Calendar + Reminders + Notes through pyicloud (local, no relay), and
-exposes all three of a CLI, an MCP server, and an agent skill.
+box, covers Calendar + Reminders + Notes + Contacts through pyicloud (local,
+no relay), and exposes all of a CLI, two MCP transports, and an agent skill.
+
+## About this fork
+
+This is a fork of
+[`chesnokpeter/icloud-linux`](https://github.com/chesnokpeter/icloud-linux),
+which is the upstream origin and stays credited in [LICENSE](LICENSE) and
+below. This fork is an actively maintained, expanded continuation: it adds
+Contacts (read-only, opt-in, with phone/email lookup), richer Calendar writes
+(`all_day`, `description`, `calendar_name`), reminder query filters
+(`--search`, `--flagged`, `--due-before`/`--due-after`), a cached MCP session
+with automatic reconnect, the HTTP MCP server's `/health` endpoint and Docker
+`HEALTHCHECK`, CI across Python 3.11–3.13, and the optional iPhone iMessage
+bridge example. Bug fixes and reliability work land here first.
 
 ---
 
 ## Where it fits
 
-| Tool | Linux (no Mac) | Reminders R/W | Calendar R/W | Notes | Mechanism | MCP | CLI | Skill |
-|---|---|---|---|---|---|---|---|---|
-| **icloud-linux** (this) | yes | R / W | R / W | R | pyicloud, local | yes | yes | yes |
-| `icloud-cli-tools` | yes | R / W | R / W | R / W | pyicloud, local | no | yes | no |
-| **Pear** (pearmcp.com) | yes | R / W | R / W | no | hosted CalDAV/IMAP relay | yes | no | yes |
-| `apple-reminders-mcp-cli` | yes | R + W via email->Shortcut | no | no | CloudKit read + Shortcut write | yes | yes | no |
-| `icloud-calendar-mcp` (Kotlin) | yes | no | R / W (CalDAV) | no | CalDAV | yes | partial | no |
-| `MrGo2/icloud-mcp` | yes | no | R | no (Email/Contacts) | iCloud web | yes | no | no |
-| `iteratio/icloud-mcp` | no (Mac) | R | R | no (Mail) | local, macOS Keychain | yes | no | no |
-| `FradSer/mcp-server-apple-reminders` | no (Mac) | R / W | R | no | EventKit (Swift) | yes | no | no |
-| `Omar-V2/mcp-ical` | no (Mac) | no | R / W | no | AppleScript | yes | no | no |
-| **calctl** (agent skill) | no (Mac) | no | R / W | no | icalBuddy + AppleScript | no | yes | yes |
-| **icalBuddy** / **icalPal** | no (Mac) | R | R | no | macOS local DB | no | yes | no |
-| **ical-guy / ical** | no (Mac) | R / W | R / W | no | EventKit (Swift/Go) | no | yes | no |
+| Tool | Linux (no Mac) | Reminders R/W | Calendar R/W | Notes | Contacts | Mechanism | MCP | CLI | Skill |
+|---|---|---|---|---|---|---|---|---|---|
+| **icloud-linux** (this) | yes | R / W | R / W | R | R (opt-in) | pyicloud, local | yes (stdio + HTTP) | yes | yes |
+| `icloud-cli-tools` | yes | R / W | R / W | R / W | no | pyicloud, local | no | yes | no |
+| **Pear** (pearmcp.com) | yes | R / W | R / W | no | yes | hosted CalDAV/IMAP relay | yes | no | yes |
+| `apple-reminders-mcp-cli` | yes | R + W via email->Shortcut | no | no | no | CloudKit read + Shortcut write | yes | yes | no |
+| `icloud-calendar-mcp` (Kotlin) | yes | no | R / W (CalDAV) | no | no | CalDAV | yes | partial | no |
+| `MrGo2/icloud-mcp` | yes | no | R | no (Email/Contacts) | no | iCloud web | yes | no | no |
+| `iteratio/icloud-mcp` | no (Mac) | R | R | no (Mail) | no | local, macOS Keychain | yes | no | no |
+| `FradSer/mcp-server-apple-reminders` | no (Mac) | R / W | R | no | no | EventKit (Swift) | yes | no | no |
+| `Omar-V2/mcp-ical` | no (Mac) | no | R / W | no | no | AppleScript | yes | no | no |
+| **calctl** (agent skill) | no (Mac) | no | R / W | no | no | icalBuddy + AppleScript | no | yes | yes |
+| **icalBuddy** / **icalPal** | no (Mac) | R | R | no | no | macOS local DB | no | yes | no |
+| **ical-guy / ical** | no (Mac) | R / W | R / W | no | no | EventKit (Swift/Go) | no | yes | no |
 
 The closest tools each miss part of this. **`icloud-cli-tools`** covers the same
 data on Linux via pyicloud but ships CLI-only, with no MCP or agent skill.
@@ -46,8 +61,9 @@ data on Linux via pyicloud but ships CLI-only, with no MCP or agent skill.
 CalDAV/IMAP relay (not local, not pyicloud) and skips Notes. The many CalDAV
 calendar tools can't touch Reminders at all. What `icloud-linux` uniquely
 combines: *local & pyicloud-based* × *Reminders read/write* × *Calendar +
-Notes* × all three surfaces (CLI, MCP, and an OpenClaw/Agent-Skills skill),
-with no hosted relay and no iPhone-Shortcut in the loop.
+Notes + Contacts* × all surfaces (CLI, stdio MCP, HTTP MCP, and an
+OpenClaw/Agent-Skills skill), with no hosted relay and no iPhone-Shortcut in
+the loop.
 
 > **Why pyicloud and not CalDAV?** Apple doesn't expose the Reminders app over
 > CalDAV (iCloud serves no VTODO collections), which is why nearly every
@@ -61,23 +77,40 @@ with no hosted relay and no iPhone-Shortcut in the loop.
 
 - **Calendar** — list calendars; list events in a named range (`today`,
   `tomorrow`, `week`, `month`) or an explicit `[from, to)` window; create
-  events; delete events. Client-side date filtering corrects pyicloud's
+  events with location, description, and `all_day` support; delete events.
+  Serialized events carry `calendar_name` (resolved from the event's pGuid)
+  alongside the guid. Client-side date filtering corrects pyicloud's
   over-return (the API returns the whole month with an inclusive end date).
-- **Reminders** — list reminder lists; list reminders (filter by list and by
-  `incomplete` / `completed` / `all`); create reminders with due date, notes,
-  and priority; complete; delete. Reads and writes go through CloudKit. The
-  all-lists scan skips completed reminders and asset downloads, and is served
-  from a local on-disk cache (TTL 30 min).
+- **Reminders** — list reminder lists; list reminders filtered by list,
+  status (`incomplete` / `completed` / `all`), title/notes substring
+  (`--search`), flag (`--flagged`/`--no-flagged`), and due-date window
+  (`--due-after`/`--due-before`); create reminders with due date, notes,
+  priority, flags, all-day, subtasks (`--parent`) and date alarms
+  (`--alarm`); edit; complete; delete; recurrence rules; hashtags; subtask
+  listing. Reads and writes go through CloudKit. The all-lists scan skips
+  completed reminders and asset downloads, and is served from a local on-disk
+  cache (TTL 30 min); filters never change what gets cached.
 - **Agenda** — a combined view of a range's events plus the reminders due in
   that range. Ranges starting today also include tasks overdue from earlier
   days; an all-day task is overdue once its date has passed.
 - **Notes (read-only, opt-in)** — list note summaries and read note text,
   gated behind a config flag and a folder allowlist that denies by default.
+- **Contacts (read-only, opt-in)** — list, search and fetch contacts by name,
+  company, email substring, or phone-like query (last-10-digit or digit
+  substring matching). The full list is cached in memory only, never on disk.
+- **MCP, twice** — a stdio server for desktop clients, and a Dockerized
+  streamable-HTTP server for headless hosts: bearer-token auth, Host
+  allowlist, a cached iCloud session that reconnects when the config or
+  cookies change, and an unauthenticated `/health` endpoint for probes.
 - **Timezone-aware** — interprets and emits local times using your configured
   IANA timezone, or the system-local zone (via `tzlocal`) by default. Output is
-  ISO-8601 throughout.
+  ISO-8601 throughout. Due datetimes for reminders are converted into the
+  configured session timezone before being written.
 - **Safe by construction** — importing the package performs no network or
   credential access, and the password is never written to disk.
+- **Optional iMessage bridge** — an example that ships recent iMessages from
+  an iPhone to the agent over restricted SSH; see
+  [examples/imessage-bridge/](examples/imessage-bridge/README.md).
 
 ---
 
@@ -87,7 +120,7 @@ Requires **Python >= 3.11** (uses stdlib `tomllib` and `zoneinfo`).
 
 ```bash
 # Clone
-git clone https://github.com/chesnokpeter/icloud-linux.git
+git clone https://github.com/eliguzz/icloud-linux.git
 cd icloud-linux
 
 # Install the CLI + library
@@ -102,17 +135,14 @@ pip install ".[keyring]"
 
 This pulls in [`pyicloud`](https://github.com/timlaing/pyicloud) (the
 timlaing fork, which is the canonical PyPI `pyicloud` and the one carrying
-CloudKit-backed Reminders and Notes). The relevant pin is already declared in
-`pyproject.toml`:
+CloudKit-backed Reminders and Notes), pinned to a specific git commit —
+`9ccc023f3e6e7c1baf91981a6e55dba9c306881e` — because the `alarm` option on
+`reminders.create()` (date alarms for timed due dates) landed in that commit
+and is not in the released 2026.12.4. **git is required** to install from the
+pin:
 
-```
-pyicloud>=2.6.5,<3
-```
-
-If you want to lock to the exact fork commit regardless of PyPI ownership:
-
-```bash
-pip install "pyicloud @ git+https://github.com/timlaing/pyicloud.git@v2.6.5"
+```toml
+pyicloud @ git+https://github.com/timlaing/pyicloud.git@9ccc023f3e6e7c1baf91981a6e55dba9c306881e
 ```
 
 > **App-specific password.** Use an Apple
@@ -174,8 +204,8 @@ value is interpreted in the configured timezone.
 | Command | Description |
 |---|---|
 | `icloud-linux calendars` | List calendars as `{title, guid}` (use a `title` as `--calendar` for `add-event`). |
-| `icloud-linux events [--range R] [--from ISO] [--to ISO]` | List events in a named range or an explicit half-open `[from, to)` window. |
-| `icloud-linux add-event --calendar NAME --title T --start ISO [--end ISO] [--location L]` | Create an event (end defaults to start + 1h; calendar resolved by title). |
+| `icloud-linux events [--range R] [--from ISO] [--to ISO]` | List events in a named range or an explicit half-open `[from, to)` window. Events carry `calendar` (guid), `calendar_name`, and `description`. |
+| `icloud-linux add-event --calendar NAME --title T --start ISO [--end ISO] [--location L] [--all-day] [--description S]` | Create an event (end defaults to start + 1h, or the next day with `--all-day`; calendar resolved by title). |
 | `icloud-linux delete-event --guid G [--range R] [--from ISO] [--to ISO]` | Delete an event located within a window (default window: now-7d..now+60d). |
 
 ### Reminders
@@ -183,10 +213,10 @@ value is interpreted in the configured timezone.
 | Command | Description |
 |---|---|
 | `icloud-linux lists` | List reminder lists as `{title, id}`. |
-| `icloud-linux reminders [--list NAME] [--status incomplete\|completed\|all] [--limit N] [--refresh]` | List reminders. The all-lists scan is cached; `--refresh` bypasses the cache. |
+| `icloud-linux reminders [--list NAME] [--status incomplete\|completed\|all] [--limit N] [--refresh] [--search S] [--flagged\|--no-flagged] [--due-after ISO] [--due-before ISO]` | List reminders. The all-lists scan is cached; `--refresh` bypasses the cache. `--search` matches title or notes; `--due-after` is inclusive and `--due-before` exclusive (reminders without a due date are excluded when either is set); filters never change what gets cached. |
 | `icloud-linux add-reminder --list NAME --title T [--due ISO] [--notes S] [--priority {0,1,5,9}] [--flagged] [--all-day] [--parent ID] [--alarm]` | Create a reminder (priority: 0 none, 1 high "!!!", 5 medium "!!", 9 low "!"). `--parent` makes it a subtask; `--alarm` adds a date alert at the due time. |
 | `icloud-linux get-reminder --id ID` | Full detail on one reminder: tags, recurrence rules, alarms, attachments, subtasks. |
-| `icloud-linux update-reminder --id ID [--title T] [--notes S] [--due ISO\|none] [--priority {0,1,5,9}] [--flagged\|--no-flagged] [--all-day\|--no-all-day] [--completed\|--no-completed]` | Patch fields on a reminder; omitted fields are left alone, `--due none` clears the due date. |
+| `icloud-linux update-reminder --id ID [--title T] [--notes S] [--due ISO\|none] [--priority {0,1,5,9}] [--flagged\|--no-flagged] [--all-day\|--no-all-day] [--completed\|--no-completed]` | Patch fields on a reminder; omitted fields are left alone, `--due none` clears the due date. Toggling `--all-day` without a new due date strips the time of day. |
 | `icloud-linux complete-reminder --id ID` | Mark a reminder complete. |
 | `icloud-linux delete-reminder --id ID` | Delete (soft-delete) a reminder. |
 | `icloud-linux subtasks --id ID` | List a reminder's direct subtasks. |
@@ -212,19 +242,20 @@ value is interpreted in the configured timezone.
 
 | Command | Description |
 |---|---|
-| `icloud-linux contacts [--search S] [--limit N] [--sort modified\|name]` | List contacts, most-recently-modified first by default. `--search` matches name or company. |
-| `icloud-linux get-contact --id X` | Fetch one contact by contactId, exact name, or company name. |
+| `icloud-linux contacts [--search S] [--limit N] [--sort modified\|name]` | List contacts, most-recently-modified first by default. `--search` matches name, company, email substring, or phone-like queries. |
+| `icloud-linux get-contact --id X` | Fetch one contact by contactId, exact name, company, email substring, or phone-like query. |
 | `icloud-linux me-card` | The user's own contact card. |
 
 Contacts are off by default like Notes; enable with `[contacts].enabled = true`
-in the config. Business contacts are findable by company name.
+in the config. Business contacts are findable by company name, and an unknown
+number from a message can be traced to its owner.
 
 > **Note on date input.** Due dates and event times are ISO-8601. A naive
-> datetime is interpreted in your configured timezone for output, but be aware
-> that pyicloud itself treats a naive reminder `due` as **UTC** when writing to
-> CloudKit; a naive/midnight value is treated as an all-day due date. Pass an
-> explicit offset (e.g. `2026-06-17T09:00:00+02:00`) when the exact hour
-> matters.
+> datetime is interpreted in your configured timezone. `add_reminder` and
+> `update_reminder` convert the due datetime into the configured session
+> timezone before writing it to CloudKit (and record that IANA zone), so the
+> stored time and its `time_zone` always agree; a naive/midnight value on an
+> all-day reminder is treated as an all-day due date.
 
 > **Note on the command name.** `pip install` exposes the command as
 > `icloud-linux` (the console script in `pyproject.toml`). The agent skill in
@@ -270,7 +301,7 @@ keyword arguments (e.g. `add_event(session, calendar=..., title=..., start=...)`
 `complete_reminder(session, reminder_id=...)`, `notes_get(session, note_id=...)`).
 
 See `icloud_linux/__init__.py` for the full public surface (auth, calendar,
-reminders, notes, config, and the error taxonomy `to_error_dict`).
+reminders, notes, contacts, config, and the error taxonomy `to_error_dict`).
 
 ---
 
@@ -284,7 +315,9 @@ pip install ".[mcp]"
 ```
 
 The server speaks JSON-RPC over **stdio** and keeps stdout clean (logging goes
-to stderr), per the MCP stdio contract.
+to stderr), per the MCP stdio contract. It caches the iCloud session between
+tool calls and reconnects automatically when the config file or session
+cookies change, or when a call fails with an auth error.
 
 ### Claude Desktop / Cursor / Cline config
 
@@ -344,7 +377,9 @@ Ports are bound to `127.0.0.1:8765` and `172.17.0.1:8765` only — never
 `0.0.0.0` — so the server is reachable from the host and the Docker bridge but
 not the LAN. The server refuses to start without a token of at least 32
 characters, and every request without the correct `Authorization: Bearer
-<Token>` header gets `401`.
+*** header gets `401`. The only unauthenticated endpoint is `GET`/`HEAD
+/health`, which returns `{"status": "ok"}` and nothing else — the Docker
+`HEALTHCHECK` probes it.
 
 **Login.** The container keeps its iCloud session in the `./data` volume
 (mounted at `/data`), so log in once from inside the container:
@@ -387,8 +422,8 @@ The `Host` header is validated against `127.0.0.1:8765`, `localhost:8765` and
 This repo ships a ready-to-use `/icloud` agent skill at
 [`skills/icloud/SKILL.md`](skills/icloud/SKILL.md). It drives the CLI (the same
 pattern as the macOS-only `calctl` skill, ported to Linux). The skill resolves
-list/calendar names against the live lists, treats Notes as read-only, confirms
-before deletes, and never touches login/credentials itself.
+list/calendar names against the live lists, treats Notes and Contacts as
+read-only, confirms before deletes, and never touches login/credentials itself.
 
 The directory name (`icloud`) becomes the invocation command. Register it by
 copying or symlinking `skills/icloud/` into your agent's skills folder:
@@ -435,6 +470,9 @@ keyring  = false       # read app-specific password from the OS keyring
 [notes]
 enabled = false        # Notes are read-only and off by default
 allowed_folders = []   # deny by default; empty means nothing is readable
+
+[contacts]
+enabled = false        # Contacts are read-only and off by default
 ```
 
 - **Session/cache locations.** The session/cookie files live under
@@ -452,6 +490,11 @@ allowed_folders = []   # deny by default; empty means nothing is readable
   folder allowlist denies by default: an empty `allowed_folders` exposes
   nothing even when `enabled = true`. Enable specific folders only, and only if
   you accept the risk. There is no Notes write path.
+- **Contacts are opt-in and read-only**, gated the same way as Notes; the
+  contacts list is cached in memory only, never written to disk.
+- **The HTTP MCP server** adds bearer-token auth (>= 32 chars), a Host
+  allowlist, loopback/Docker-bridge port binding, and a minimal unauthenticated
+  `/health`. See [SECURITY.md](SECURITY.md).
 - **Don't commit your session or credentials.** The `.gitignore` excludes the
   session/cookie directory, `*.cookiejar`, `*.session`, `.creds`, the reminders
   cache, `.env`, and any local `config.toml`. Don't override these.
@@ -467,6 +510,11 @@ allowed_folders = []   # deny by default; empty means nothing is readable
 ---
 
 ## Credits & prior art
+
+This fork continues
+[`chesnokpeter/icloud-linux`](https://github.com/chesnokpeter/icloud-linux) —
+all credit for the original design, codebase, and the projects listed here
+belongs to Petr Chesnokov and the authors of the tools below.
 
 - **[`pyicloud`](https://github.com/timlaing/pyicloud)** (timlaing fork; building
   on [`picklepete/pyicloud`](https://github.com/picklepete/pyicloud) and
@@ -498,4 +546,4 @@ allowed_folders = []   # deny by default; empty means nothing is readable
 
 ## License
 
-[MIT](LICENSE) (c) 2026 Petr Chesnokov.
+[MIT](LICENSE) (c) 2026 Petr Chesnokov; fork additions (c) 2026 Eli Guzzone.

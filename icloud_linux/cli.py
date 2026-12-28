@@ -8,9 +8,6 @@ parse it deterministically.
 stdout stays pure JSON: warnings are suppressed and the root logger is set to
 `ERROR` before anything runs. Success exits 0; any `ICloudLinuxError` is printed
 as `{"ok": false, "error": {"code", "message"}}` and exits 1.
-
-There are no Russian strings and nothing hardcodes a timezone or interpreter
-path.
 """
 
 from __future__ import annotations
@@ -155,6 +152,8 @@ def _cmd_add_event(args: argparse.Namespace) -> dict[str, Any]:
         start=args.start,
         end=args.end,
         location=args.location,
+        all_day=args.all_day,
+        description=args.description,
     )
 
 
@@ -177,6 +176,10 @@ def _cmd_reminders(args: argparse.Namespace) -> dict[str, Any]:
         status=args.status,
         limit=args.limit,
         refresh=args.refresh,
+        search=args.search,
+        flagged=args.flagged,
+        due_before=args.due_before,
+        due_after=args.due_after,
     )
 
 
@@ -396,6 +399,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_add_event.add_argument("--start", required=True, metavar="ISO")
     p_add_event.add_argument("--end", metavar="ISO", default=None)
     p_add_event.add_argument("--location", metavar="L", default=None)
+    p_add_event.add_argument(
+        "--all-day", action="store_true",
+        help="create an all-day event (end defaults to the next day)",
+    )
+    p_add_event.add_argument(
+        "--description", metavar="S", default=None, help="event description"
+    )
     p_add_event.set_defaults(func=_cmd_add_event)
 
     p_del_event = sub.add_parser("delete-event", help="delete a calendar event")
@@ -417,6 +427,22 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="bypass the all-lists cache and refetch",
     )
+    p_reminders.add_argument(
+        "--search", metavar="S", default=None,
+        help="case-insensitive substring of title or notes",
+    )
+    p_reminders.add_argument(
+        "--flagged", action=argparse.BooleanOptionalAction, default=None,
+        help="keep only flagged (--flagged) or unflagged (--no-flagged) reminders",
+    )
+    p_reminders.add_argument(
+        "--due-before", metavar="ISO", default=None,
+        help="keep reminders due before this datetime (exclusive)",
+    )
+    p_reminders.add_argument(
+        "--due-after", metavar="ISO", default=None,
+        help="keep reminders due at or after this datetime (inclusive)",
+    )
     p_reminders.set_defaults(func=_cmd_reminders)
 
     p_add_reminder = sub.add_parser("add-reminder", help="create a reminder")
@@ -434,7 +460,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--all-day", action="store_true", help="treat the due date as all-day"
     )
     p_add_reminder.add_argument(
-        "--parent", metavar="ID", default=None, help="create as a subtask of this reminder"
+        "--parent", metavar="ID", default=None,
+        help="create as a subtask of this reminder"
     )
     p_add_reminder.add_argument(
         "--alarm",
@@ -466,7 +493,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="new due datetime, or 'none' to clear it",
     )
-    p_upd_reminder.add_argument("--priority", type=int, choices=PRIORITY_CHOICES, default=None)
+    p_upd_reminder.add_argument(
+        "--priority", type=int, choices=PRIORITY_CHOICES, default=None
+    )
     p_upd_reminder.add_argument(
         "--flagged", action=argparse.BooleanOptionalAction, default=None
     )

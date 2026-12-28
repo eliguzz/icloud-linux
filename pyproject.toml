@@ -4,21 +4,26 @@ build-backend = "hatchling.build"
 
 [project]
 name = "icloud-linux"
-version = "0.1.0"
-description = "Read/write your iCloud Calendar and Reminders, and read your Notes, from Linux. No Mac or AppleScript needed."
+version = "0.2.0"
+description = "Read/write your iCloud Calendar and Reminders, read your Notes and Contacts, and serve them over MCP and HTTP, from Linux. No Mac or AppleScript needed."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
-authors = [{ name = "Petr Chesnokov" }]
+authors = [
+    { name = "Petr Chesnokov" },
+    { name = "Eli Guzzone" },
+]
 keywords = [
     "icloud",
     "apple",
     "reminders",
     "calendar",
     "notes",
+    "contacts",
     "cloudkit",
     "pyicloud",
     "mcp",
+    "http",
     "linux",
 ]
 classifiers = [
@@ -59,9 +64,9 @@ icloud-linux = "icloud_linux.cli:main"
 icloud-linux-mcp = "icloud_linux.mcp_server:main"
 
 [project.urls]
-Homepage = "https://github.com/chesnokpeter/icloud-linux"
-Repository = "https://github.com/chesnokpeter/icloud-linux"
-Issues = "https://github.com/chesnokpeter/icloud-linux/issues"
+Homepage = "https://github.com/eliguzz/icloud-linux"
+Repository = "https://github.com/eliguzz/icloud-linux"
+Issues = "https://github.com/eliguzz/icloud-linux/issues"
 
 [tool.hatch.metadata]
 allow-direct-references = true

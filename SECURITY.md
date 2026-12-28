@@ -19,6 +19,17 @@ are worth knowing:
 - Notes access is off by default and read-only. The folder allowlist denies
   anything not listed, so an empty list exposes nothing. Notes often hold
   secrets, so enable folders only if you're comfortable with that.
+- Contacts are off by default and read-only, gated the same way as Notes
+  (`[contacts].enabled = true`). The contacts list is cached in memory only,
+  never written to disk.
+- The HTTP MCP server (`serve_http.py`) adds its own protections: a bearer
+  token of at least 32 characters (`MCP_GATEWAY_TOKEN`), a Host allowlist
+  (`MCP_ALLOWED_HOSTS`), and it is meant to be bound to loopback or the Docker
+  bridge rather than exposed directly. `GET`/`HEAD /health` is the only
+  unauthenticated endpoint and returns just `{"status": "ok"}` — no Apple ID,
+  session state, or secrets.
+- In Docker, keep the `./data` directory (session and config) private: it
+  holds your trusted session token.
 - Importing the package does nothing on its own: no network calls and no
   credential reads happen at import time.
 - The session, cookies, reminders cache, and any local `config.toml` are

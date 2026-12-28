@@ -100,11 +100,19 @@ def get_events_in_range(
     return res
 
 
-def serialize_event(e: Any, tz: ZoneInfo) -> dict[str, Any]:
-    """Serialize a raw event to the canonical JSON shape."""
+def serialize_event(
+    e: Any, tz: ZoneInfo, cal_names: dict[str, str] | None = None
+) -> dict[str, Any]:
+    """Serialize a raw event to the canonical JSON shape.
+
+    `calendar` stays the calendar's pGuid for backwards compatibility;
+    `calendar_name` resolves it to a title when a `cal_names` map is given
+    (one lookup per list_events call, not per event).
+    """
     etz = _event_tz(e, tz)
     start = dt_from_apple_array(_get(e, "startDate"), etz)
     end = dt_from_apple_array(_get(e, "endDate"), etz)
+    pguid = _get(e, "pGuid")
     return {
         "guid": _get(e, "guid"),
         "title": _get(e, "title"),
@@ -112,15 +120,31 @@ def serialize_event(e: Any, tz: ZoneInfo) -> dict[str, Any]:
         "end": fmt_iso(end),
         "all_day": bool(_get(e, "allDay")),
         "location": _get(e, "location") or None,
-        "calendar": _get(e, "pGuid"),
+        "description": _get(e, "description") or None,
+        "calendar": pguid,
+        "calendar_name": (cal_names or {}).get(pguid),
     }
+
+
+def _calendar_name_map(api: Any) -> dict[str, str]:
+    """One guid -> title lookup for every calendar, per list_events call."""
+    out: dict[str, str] = {}
+    for c in api.calendar.get_calendars(as_objs=False):
+        guid = _get(c, "guid")
+        if guid:
+            out[guid] = _get(c, "title")
+    return out
 
 
 def list_events(
     api: Any, frm: _dt.datetime, to: _dt.datetime, tz: ZoneInfo
 ) -> list[dict[str, Any]]:
     """Serialized events within the half-open window."""
-    return [serialize_event(e, tz) for e in get_events_in_range(api, frm, to, tz)]
+    names = _calendar_name_map(api)
+    return [
+        serialize_event(e, tz, names)
+        for e in get_events_in_range(api, frm, to, tz)
+    ]
 
 
 def _calendar_guid(api: Any, title: str) -> str | None:
@@ -139,14 +163,40 @@ def add_event(
     end: _dt.datetime | None,
     location: str | None,
     tz: ZoneInfo,
+    all_day: bool = False,
+    description: str | None = None,
 ) -> dict[str, Any]:
-    """Create an event in `calendar` (resolved by title). End defaults to +1h."""
+    """Create an event in `calendar` (resolved by title). End defaults to +1h,
+    or +1 day for all-day events (EventObject requires start < end)."""
+    from dataclasses import dataclass as _dataclass
+
     from pyicloud.services.calendar import EventObject
+
+    @_dataclass
+    class _EventWithDescription(EventObject):
+        """EventObject plus a description field.
+
+        The pinned pyicloud's EventObject has `all_day` but no `description`;
+        the wire format (AppleCalendarEvent) does, so override the conversion
+        to carry it through.
+        """
+
+        description: str = ""
+
+        def to_apple_event(self):
+            apple = super().to_apple_event()
+            apple.description = self.description
+            return apple
 
     guid = _calendar_guid(api, calendar)
     if not guid:
         raise NotFoundError(f"calendar not found: {calendar}")
-    if end is None:
+    if all_day:
+        # normalize to midnight so the stored date never shifts
+        start = start.replace(hour=0, minute=0, second=0, microsecond=0)
+        if end is None:
+            end = start + _dt.timedelta(days=1)
+    elif end is None:
         end = start + _dt.timedelta(hours=1)
     # EventObject expects naive wall-clock times plus an IANA tz string.
     # Derive the event's zone from the start datetime's own tzinfo (the
@@ -160,13 +210,15 @@ def add_event(
     start_tz = start.tzinfo or tz
     if getattr(start_tz, "key", None) is None:
         start_tz = tz
-    ev = EventObject(
+    ev = _EventWithDescription(
         pguid=guid,
         title=title,
         start_date=start.astimezone(start_tz).replace(tzinfo=None),
         end_date=end.astimezone(start_tz).replace(tzinfo=None),
         tz=str(start_tz.key),
         location=location or "",
+        all_day=all_day,
+        description=description or "",
     )
     api.calendar.add_event(ev)
     return {
@@ -174,8 +226,9 @@ def add_event(
         "title": title,
         "start": fmt_iso(start),
         "end": fmt_iso(end),
-        "all_day": False,
+        "all_day": all_day,
         "location": location or None,
+        "description": description or None,
         "calendar": guid,
     }
 
@@ -202,7 +255,9 @@ def delete_event(
             target = e
             break
     if target is None:
-        raise NotFoundError(f"event not found by guid: {guid} (try --range/--from/--to)")
+        raise NotFoundError(
+            f"event not found by guid: {guid} (try --range/--from/--to)"
+        )
 
     ev = EventObject(
         pguid=_get(target, "pGuid"),

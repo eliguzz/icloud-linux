@@ -13,6 +13,8 @@ import datetime as _dt
 import json
 import logging
 import os
+import tempfile
+import threading
 import time
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -35,10 +37,16 @@ logger = logging.getLogger(__name__)
 
 
 class Cache:
-    """JSON disk cache for the all-lists incomplete scan."""
+    """JSON disk cache for the all-lists incomplete scan.
+
+    Writes are atomic (temp file + `os.replace`) and serialized with a lock,
+    so concurrent tool calls under serve_http.py cannot tear the file or lose
+    a read-modify-write update from `upsert`/`drop`.
+    """
 
     def __init__(self, path: str | None = None) -> None:
         self.path = path or _default_cache_path()
+        self._lock = threading.RLock()
 
     def fresh(self) -> bool:
         """True when a cached scan exists and is younger than the TTL.
@@ -67,22 +75,39 @@ class Cache:
             return None
 
     def write(self, data: dict[str, Any]) -> None:
-        try:
-            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-            with open(self.path, "w", encoding="utf-8") as fh:
-                json.dump(data, fh, ensure_ascii=False, default=str)
-        except Exception:
-            pass
+        with self._lock:
+            try:
+                directory = os.path.dirname(self.path) or "."
+                os.makedirs(directory, exist_ok=True)
+                tmp = tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=directory,
+                    prefix=".reminders-", suffix=".tmp", delete=False,
+                )
+                try:
+                    with tmp:
+                        json.dump(data, tmp, ensure_ascii=False, default=str)
+                        tmp.flush()
+                        os.fsync(tmp.fileno())
+                    os.replace(tmp.name, self.path)
+                except BaseException:
+                    try:
+                        os.unlink(tmp.name)
+                    except OSError:
+                        pass
+                    raise
+            except Exception:
+                pass
 
     def drop(self, reminder_id: str) -> None:
         """Remove a single id from the cache and decrement count."""
-        c = self.read()
-        if c and c.get("reminders") is not None:
-            c["reminders"] = [
-                r for r in c["reminders"] if r.get("id") != reminder_id
-            ]
-            c["count"] = len(c["reminders"])
-            self.write(c)
+        with self._lock:
+            c = self.read()
+            if c and c.get("reminders") is not None:
+                c["reminders"] = [
+                    r for r in c["reminders"] if r.get("id") != reminder_id
+                ]
+                c["count"] = len(c["reminders"])
+                self.write(c)
 
     def upsert(self, reminder: dict[str, Any]) -> None:
         """Replace (or append) one reminder entry in the cached scan.
@@ -92,15 +117,16 @@ class Cache:
         vanishing until a full refresh. No-op when no cache exists yet — the
         next full scan will pick the reminder up anyway.
         """
-        c = self.read()
-        if c is None or c.get("reminders") is None:
-            return
-        rid = reminder.get("id")
-        items = [r for r in c["reminders"] if r.get("id") != rid]
-        items.append(reminder)
-        c["reminders"] = items
-        c["count"] = len(items)
-        self.write(c)
+        with self._lock:
+            c = self.read()
+            if c is None or c.get("reminders") is None:
+                return
+            rid = reminder.get("id")
+            items = [r for r in c["reminders"] if r.get("id") != rid]
+            items.append(reminder)
+            c["reminders"] = items
+            c["count"] = len(items)
+            self.write(c)
 
 
 def _default_cache_path() -> str:
@@ -127,9 +153,11 @@ def _scan_reminders(
 
     `api.reminders.reminders()` is slow on large accounts: it loads every
     completed reminder and downloads attachments one by one. This helper uses
-    `list_reminders` with `download_assets=False` and a results limit instead.
-    With `list_id` None it scans every list; otherwise just that one list.
-    Deleted reminders are left in for the caller to filter.
+    `list_reminders` with `download_assets=False` instead. `results_limit` is
+    the CloudKit page size, not a ceiling: pyicloud fetches every page, so
+    lists longer than 200 are returned in full. With `list_id` None it scans
+    every list; otherwise just that one list. Deleted reminders are left in
+    for the caller to filter.
     """
     list_ids = (
         [list_id] if list_id is not None else [lst.id for lst in api.reminders.lists()]
@@ -146,7 +174,7 @@ def _scan_reminders(
     return out
 
 
-def _refresh_cache(cache: "Cache | None", api: Any, r: Any, tz: ZoneInfo) -> None:
+def _refresh_cache(cache: Cache | None, api: Any, r: Any, tz: ZoneInfo) -> None:
     """Keep the cached all-incomplete scan in sync after an edit.
 
     A reminder that is still incomplete gets its updated entry upserted back
@@ -291,7 +319,9 @@ def serialize_reminder(
         if svc is None:
             raise ValueError("detail serialization requires the reminders service")
         out["tags"] = [h.name for h in svc.tags_for(r)]
-        out["recurrence"] = [_serialize_recurrence_rule(x) for x in svc.recurrence_rules_for(r)]
+        out["recurrence"] = [
+            _serialize_recurrence_rule(x) for x in svc.recurrence_rules_for(r)
+        ]
         out["alarms"] = [
             _serialize_alarm(a) for a in svc.alarms_for(r)
         ]
@@ -310,6 +340,61 @@ def serialize_reminder(
     return out
 
 
+def _filter_dt(value: Any, tz: ZoneInfo) -> _dt.datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return parse_dt(value, tz)
+    return value if value.tzinfo else value.replace(tzinfo=tz)
+
+
+def _filter_rows(
+    rows: list[dict[str, Any]],
+    *,
+    search: str | None,
+    flagged: bool | None,
+    due_before: Any,
+    due_after: Any,
+    limit: int | None,
+    tz: ZoneInfo,
+) -> list[dict[str, Any]]:
+    """Apply the query filters and limit to serialized reminders.
+
+    `search` matches title or notes (case-insensitive substring); `flagged`
+    matches the flagged boolean exactly; `due_after`/`due_before` keep rows
+    whose due_local is in the half-open window [due_after, due_before) and
+    drop rows without a due date. The same pipeline runs on fresh scans and
+    cache hits, so filtered queries never change what gets cached.
+    """
+    if search:
+        q = search.casefold()
+        rows = [
+            r for r in rows
+            if q in (r.get("title") or "").casefold()
+            or q in (r.get("notes") or "").casefold()
+        ]
+    if flagged is not None:
+        rows = [r for r in rows if bool(r.get("flagged")) == flagged]
+    if due_before is not None or due_after is not None:
+        da = _filter_dt(due_after, tz)
+        db = _filter_dt(due_before, tz)
+        kept = []
+        for r in rows:
+            dl = r.get("due_local")
+            if not dl:
+                continue
+            local = parse_dt(dl, tz)
+            if da is not None and local < da:
+                continue
+            if db is not None and local >= db:
+                continue
+            kept.append(r)
+        rows = kept
+    if limit:
+        rows = rows[:limit]
+    return rows
+
+
 def get_reminders(
     api: Any,
     *,
@@ -319,12 +404,23 @@ def get_reminders(
     tz: ZoneInfo,
     cache: Cache | None = None,
     refresh: bool = False,
+    search: str | None = None,
+    flagged: bool | None = None,
+    due_before: Any = None,
+    due_after: Any = None,
 ) -> dict[str, Any]:
     """Fetch reminders, optionally for one list, with status filtering.
 
     When `list_name` is None the slow all-lists scan is served from the cache
-    unless `refresh` is set.
+    unless `refresh` is set. `search`, `flagged`, `due_before` and
+    `due_after` filter the result after caching: the disk cache always holds
+    the complete unfiltered scan, and cache hits apply the same filter and
+    limit pipeline.
     """
+    filters = dict(
+        search=search, flagged=flagged, due_before=due_before,
+        due_after=due_after, limit=limit, tz=tz,
+    )
     if list_name is not None:
         lid = _list_id_by_name(api, list_name)
         if not lid:
@@ -338,28 +434,29 @@ def get_reminders(
             if not getattr(r, "deleted", False)
         ]
         items = _status_filter(items, status)
-        if limit:
-            items = items[:limit]
+        rows = _filter_rows(
+            [serialize_reminder(r, tz, names.get(r.list_id)) for r in items],
+            **filters,
+        )
         return {
             "list": list_name,
             "scope": "list",
-            "count": len(items),
+            "count": len(rows),
             "cached": False,
-            "reminders": [
-                serialize_reminder(r, tz, names.get(r.list_id)) for r in items
-            ],
+            "reminders": rows,
         }
 
     # Slow all-lists scan; we only cache the incomplete scope.
     if cache and status == "incomplete" and not refresh and cache.fresh():
         data = cache.read()
         if data is not None:
+            rows = _filter_rows(data.get("reminders", []), **filters)
             return {
                 "list": None,
                 "scope": CACHE_SCOPE,
-                "count": data.get("count", len(data.get("reminders", []))),
+                "count": len(rows),
                 "cached": True,
-                "reminders": data.get("reminders", []),
+                "reminders": rows,
             }
 
     names = _name_map(api)
@@ -369,17 +466,10 @@ def get_reminders(
         if not getattr(r, "deleted", False)
     ]
     items = _status_filter(items, status)
-    if limit:
-        items = items[:limit]
     serialized = [serialize_reminder(r, tz, names.get(r.list_id)) for r in items]
-    result = {
-        "list": None,
-        "scope": CACHE_SCOPE if status == "incomplete" else status,
-        "count": len(serialized),
-        "cached": False,
-        "reminders": serialized,
-    }
-    if cache and status == "incomplete" and not limit:
+    if cache and status == "incomplete":
+        # Always cache the complete unfiltered scan, whatever filters or
+        # limit the caller asked for, so filtered queries never poison it.
         cache.write(
             {
                 "scope": CACHE_SCOPE,
@@ -388,7 +478,14 @@ def get_reminders(
                 "scanned_at": time.time(),
             }
         )
-    return result
+    rows = _filter_rows(serialized, **filters)
+    return {
+        "list": None,
+        "scope": CACHE_SCOPE if status == "incomplete" else status,
+        "count": len(rows),
+        "cached": False,
+        "reminders": rows,
+    }
 
 
 def _status_filter(items: list[Any], status: str) -> list[Any]:
@@ -542,6 +639,15 @@ def update_reminder(
     if all_day is not _UNSET:
         r.all_day = bool(all_day)
         changed.append("all_day")
+        if r.all_day and due is _UNSET and r.due_date is not None:
+            # Toggling to all-day without a new due date: strip the time of
+            # day so the stored date never shifts. Convert into the session
+            # zone first so a UTC evening timestamp keeps its local date.
+            d = r.due_date
+            d = d.replace(tzinfo=tz) if d.tzinfo is None else d.astimezone(tz)
+            r.due_date = d.replace(hour=0, minute=0, second=0, microsecond=0)
+            r.time_zone = getattr(r.due_date.tzinfo, "key", None)
+            changed.append("due")
     if completed is not _UNSET:
         r.completed = bool(completed)
         changed.append("completed")
@@ -576,7 +682,9 @@ def get_reminder(
     if not r:
         raise NotFoundError(f"reminder not found: {reminder_id}")
     names = _name_map(api)
-    out = serialize_reminder(r, tz, names.get(r.list_id), detail=True, svc=api.reminders)
+    out = serialize_reminder(
+        r, tz, names.get(r.list_id), detail=True, svc=api.reminders
+    )
     out["subtasks"] = [
         serialize_reminder(s, tz, names.get(s.list_id))
         for s in _scan_reminders(
@@ -663,7 +771,7 @@ def add_recurrence(
                     try:
                         n = int(d.strip())
                     except ValueError:
-                        raise ValidationError(f"unknown weekday {d!r}")
+                        raise ValidationError(f"unknown weekday {d!r}") from None
             else:
                 n = int(d)
             dow.append(RecurrenceDayOfWeek(day_of_the_week=n, week_number=0))
@@ -743,7 +851,7 @@ def get_agenda(
     own day. An all-day task is overdue when its date is before today, and not
     overdue when dated today; timed tasks are overdue once past their time.
     """
-    from .formatting import named_range, _midnight
+    from .formatting import _midnight, named_range
 
     rng = range_name or "today"
     frm, to = named_range(rng, tz)

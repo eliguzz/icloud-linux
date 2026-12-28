@@ -6,15 +6,15 @@ search, groups, or folders. So filtering, sorting, and limiting happen here,
 client-side, over the full list.
 
 Phone numbers may appear masked (e.g. `+124****7343`). That masking is applied
-downstream by the calling agent (Hermes masks numbers in exactly that format),
-not by iCloud — other apps reading the same contact see the full number. This
-layer returns what iCloud gives it verbatim. Recency is available via
-`dateModified`, which is the lever for surfacing active contacts over a decade
-of dormant ones.
+downstream by the calling agent, not by iCloud — other apps reading the same
+contact see the full number. This layer returns what iCloud gives it verbatim.
+Recency is available via `dateModified`, which is the lever for surfacing
+active contacts over a decade of dormant ones.
 """
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from .formatting import NotFoundError
@@ -22,6 +22,28 @@ from .formatting import NotFoundError
 # iCloud stores a business contact's name under one of these keys depending on
 # how the card was created; take the first present.
 _COMPANY_KEYS = ("organization", "company", "organizationName", "companyName")
+
+# In-memory TTL for the full contacts list. Deliberately not written to
+# disk: contacts are PII and the disk cache is for reminders only.
+CONTACTS_TTL = 900
+
+
+class ContactsCache:
+    """In-memory TTL cache for the full contacts list (never persisted)."""
+
+    def __init__(self, ttl: float = CONTACTS_TTL) -> None:
+        self.ttl = ttl
+        self._items: list | None = None
+        self._at = 0.0
+
+    def get(self) -> list | None:
+        if self._items is not None and (time.time() - self._at) < self.ttl:
+            return self._items
+        return None
+
+    def set(self, items: list) -> None:
+        self._items = items
+        self._at = time.time()
 
 
 def _company(c: Any) -> str | None:
@@ -58,6 +80,36 @@ def _emails(c: Any) -> list[str]:
     return out
 
 
+def _digits(s: str) -> str:
+    return "".join(ch for ch in s if ch.isdigit())
+
+
+def _phone_like(q: str) -> bool:
+    """True when the query is phone-like: digits only after stripping
+    phone punctuation, and at least 4 of them."""
+    stripped = "".join(ch for ch in q if ch not in "+-(). ")
+    return stripped.isdigit() and len(stripped) >= 4
+
+
+def _phone_matches(c: Any, q: str) -> bool:
+    """Match a phone-like query against a contact's phone numbers.
+
+    Queries of 10+ digits compare the last 10 digits of both sides; shorter
+    phone-like queries match as a digit substring.
+    """
+    qd = _digits(q)
+    for p in _phones(c):
+        pd = _digits(p)
+        if not pd:
+            continue
+        if len(qd) >= 10:
+            if pd[-10:] == qd[-10:]:
+                return True
+        elif qd in pd:
+            return True
+    return False
+
+
 def serialize_contact(c: Any) -> dict[str, Any]:
     """Serialize a raw contact dict to the canonical JSON shape."""
     return {
@@ -72,7 +124,14 @@ def serialize_contact(c: Any) -> dict[str, Any]:
     }
 
 
-def _fetch(api: Any) -> list[Any]:
+def _fetch(api: Any, cache: ContactsCache | None = None) -> list[Any]:
+    if cache is not None:
+        items = cache.get()
+        if items is not None:
+            return items
+        items = api.contacts.all or []
+        cache.set(items)
+        return items
     return api.contacts.all or []
 
 
@@ -82,20 +141,28 @@ def list_contacts(
     search: str | None = None,
     limit: int | None = None,
     sort: str = "modified",
+    cache: ContactsCache | None = None,
 ) -> dict[str, Any]:
     """List contacts, optionally filtered by a name substring.
+
+    `search` also matches email addresses (case-insensitive substring) and,
+    when the query is phone-like, phone numbers (see `_phone_matches`).
 
     `sort` is `modified` (most recently changed first — the default, which
     surfaces active contacts over dormant ones) or `name` (alphabetical).
     """
-    items = _fetch(api)
+    items = _fetch(api, cache)
     total = len(items)
     if search:
         q = search.casefold()
+        phone_like = _phone_like(search)
         items = [
             c
             for c in items
-            if q in _name(c).casefold() or q in (_company(c) or "").casefold()
+            if q in _name(c).casefold()
+            or q in (_company(c) or "").casefold()
+            or any(q in e.casefold() for e in _emails(c))
+            or (phone_like and _phone_matches(c, search))
         ]
     if sort == "name":
         items.sort(key=lambda c: _name(c).casefold())
@@ -113,19 +180,33 @@ def list_contacts(
     }
 
 
-def search_contacts(api: Any, *, query: str, limit: int = 20) -> dict[str, Any]:
+def search_contacts(
+    api: Any, *, query: str, limit: int = 20,
+    cache: ContactsCache | None = None,
+) -> dict[str, Any]:
     """Search contacts by name substring (case-insensitive)."""
-    return list_contacts(api, search=query, limit=limit, sort="name")
+    return list_contacts(api, search=query, limit=limit, sort="name",
+                         cache=cache)
 
 
-def get_contact(api: Any, *, id_or_name: str) -> dict[str, Any]:
-    """Fetch one contact by contactId or exact name."""
-    for c in _fetch(api):
+def get_contact(
+    api: Any, *, id_or_name: str, cache: ContactsCache | None = None
+) -> dict[str, Any]:
+    """Fetch one contact by contactId, exact name, company, email substring,
+    or phone-like query."""
+    q = (id_or_name or "").strip()
+    if not q:
+        raise NotFoundError("contact not found: (empty id_or_name)")
+    qc = q.casefold()
+    phone_like = _phone_like(q)
+    for c in _fetch(api, cache):
         comp = (_company(c) or "").casefold()
         if (
-            c.get("contactId") == id_or_name
-            or _name(c).casefold() == id_or_name.casefold()
-            or comp == id_or_name.casefold()
+            c.get("contactId") == q
+            or _name(c).casefold() == qc
+            or (comp and comp == qc)
+            or any(qc in e.casefold() for e in _emails(c))
+            or (phone_like and _phone_matches(c, q))
         ):
             return {"ok": True, "contact": serialize_contact(c)}
     raise NotFoundError(f"contact not found: {id_or_name}")

@@ -88,6 +88,9 @@ icloud-linux reminders --list "Personal"          # one list
 icloud-linux reminders --list "Work" --status completed
 icloud-linux reminders --status all --limit 20
 icloud-linux reminders --refresh                  # fresh scan, skip the cache
+icloud-linux reminders --search "dentist"         # title or notes substring
+icloud-linux reminders --flagged                  # only flagged (or --no-flagged)
+icloud-linux reminders --due-after 2026-06-17 --due-before 2026-06-18
 
 icloud-linux add-reminder --list "Personal" --title "Call the dentist" --due 2026-06-17T09:00:00
 icloud-linux add-reminder --list "Personal" --title "Renew passport" --priority 5 --notes "form DS-82"
@@ -107,7 +110,11 @@ icloud-linux add-tag --id <reminder_id> --name errand
 icloud-linux remove-tag --id <reminder_id> --name errand
 ```
 - `reminders` — "what do I need to do", "what's on my Work list". Scope it to a
-  list unless they really want everything.
+  list unless they really want everything. `--search` matches title or notes;
+  `--flagged`/`--no-flagged` filters by flag; `--due-after`/`--due-before`
+  filter by due date (after inclusive, before exclusive; reminders without a
+  due date are excluded when either is set). Filters never change what gets
+  cached.
 - `add-reminder` — "remind me to…". Resolve `--list` against `icloud-linux lists`.
   `--priority` is one of `0`, `1`, `5`, `9` (0 none, 1 high "!!!", 5 medium "!!", 9 low "!").
   `--flagged` flags it, `--all-day` makes the due date all-day, `--parent <id>`
@@ -134,6 +141,7 @@ icloud-linux events --from 2026-06-16 --to 2026-06-22   # explicit [from, to) wi
 
 icloud-linux add-event --calendar "Work" --title "Team sync" --start 2026-06-17T10:00:00 --end 2026-06-17T11:00:00
 icloud-linux add-event --calendar "Personal" --title "Dentist" --start 2026-06-18T15:00:00 --location "Main St clinic"
+icloud-linux add-event --calendar "Personal" --title "Offsite" --start 2026-06-19 --all-day --description "bring laptop"
 
 icloud-linux delete-event --guid <guid> --range week    # confirm first
 icloud-linux delete-event --guid <guid> --from 2026-06-01 --to 2026-06-30
@@ -141,8 +149,9 @@ icloud-linux delete-event --guid <guid> --from 2026-06-01 --to 2026-06-30
 - `events` — "what's on my calendar", "anything Thursday". Use the narrowest
   range that answers it.
 - `add-event` — "schedule…", "add a meeting…". Resolve `--calendar` against
-  `icloud-linux calendars`. `--end` defaults to start + 1h. The window is
-  half-open `[from, to)`.
+  `icloud-linux calendars`. `--end` defaults to start + 1h (or the next day
+  with `--all-day`); `--all-day` normalizes the start to midnight;
+  `--description` adds a description. The window is half-open `[from, to)`.
 - `delete-event` — "cancel that event". Get the `guid` from `icloud-linux
   events`; if the event is outside the default window, pass `--range` or
   `--from/--to` so the delete can find it.
@@ -163,16 +172,20 @@ try to get around it. Never create, edit, or delete a note.
 
 ```bash
 icloud-linux contacts                              # all, most-recently-modified first
-icloud-linux contacts --search "Josh" --limit 20   # filter by name or company
+icloud-linux contacts --search "Josh" --limit 20   # filter by name, company, email or phone
+icloud-linux contacts --search "josh@"             # email substring
+icloud-linux contacts --search "240-555-1234"      # phone-like query matches numbers
 icloud-linux contacts --sort name                  # alphabetical
-icloud-linux get-contact --id "Josh"                 # one contact by id, name, or company
+icloud-linux get-contact --id "Josh"                 # one contact by id, name, company, email or phone
 icloud-linux me-card                               # the user's own card
 ```
 Only when the user asks about a person or their contacts. Contacts are
 read-only and off by default; if you get `error.code` `contacts_disabled`, tell
-the user contacts aren't enabled in their config. Search matches name *or*
-company, so a business contact is findable by its company name. Never create,
-edit, or delete a contact.
+the user contacts aren't enabled in their config. Search matches name, company,
+email substring, and — when the query is phone-like (digits only after
+stripping + - ( ) . and spaces, at least 4 digits) — phone numbers, so a
+business contact is findable by its company name and an unknown number from a
+message can be traced to its owner. Never create, edit, or delete a contact.
 
 ## Reading the output
 
