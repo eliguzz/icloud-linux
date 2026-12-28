@@ -71,7 +71,10 @@ logger = logging.getLogger("icloud-linux-mcp")
 
 _SESSION: Any = None
 _SESSION_FP: tuple = ()
-_SESSION_LOCK = threading.Lock()
+# RLock: _run holds it across the whole tool call (the underlying
+# requests.Session and the contacts cache are not thread-safe), and
+# _get_session re-acquires it reentrantly inside that.
+_SESSION_LOCK = threading.RLock()
 
 
 def _session_fingerprint(cfg: Config) -> tuple:
@@ -161,8 +164,13 @@ def _run(fn: Any, /, **kwargs: Any) -> str:
 
     for attempt in (1, 2):
         try:
-            session = _get_session()
-            result = fn(session, **kwargs)
+            # Hold the lock across the whole call: pyicloud's
+            # requests.Session and the contacts cache are not
+            # thread-safe, so concurrent HTTP requests must not
+            # interleave on one session.
+            with _SESSION_LOCK:
+                session = _get_session()
+                result = fn(session, **kwargs)
             return _emit(result)
         except NeedsLoginError as exc:
             if attempt == 1 and _invalidate_session():
@@ -277,7 +285,8 @@ if FastMCP is not None:
 
         Returns JSON `{"range", "now", "count", "events": [Event]}` where each
         Event is `{"guid", "title", "start", "end", "all_day", "location",
-        "calendar"}` with ISO-8601 datetimes in the configured timezone.
+        "description", "calendar", "calendar_name"}` with ISO-8601 datetimes
+        in the configured timezone.
         """
         from . import client as _client
 
@@ -737,9 +746,9 @@ if FastMCP is not None:
 
         Args:
             search: Case-insensitive substring matched against the contact
-                name, email addresses, and — when the query is phone-like
-                (digits only after stripping + - ( ) . and spaces, at least 4
-                digits) — phone numbers. Omit to list everyone.
+                name, company, email addresses, and — when the query is
+                phone-like (digits only after stripping + - ( ) . and spaces,
+                at least 4 digits) — phone numbers. Omit to list everyone.
             limit: Maximum number of contacts to return.
             sort: `modified` (default — most recently changed first, which
                 surfaces active contacts over a decade of dormant ones) or

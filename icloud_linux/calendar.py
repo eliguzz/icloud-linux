@@ -191,13 +191,6 @@ def add_event(
     guid = _calendar_guid(api, calendar)
     if not guid:
         raise NotFoundError(f"calendar not found: {calendar}")
-    if all_day:
-        # normalize to midnight so the stored date never shifts
-        start = start.replace(hour=0, minute=0, second=0, microsecond=0)
-        if end is None:
-            end = start + _dt.timedelta(days=1)
-    elif end is None:
-        end = start + _dt.timedelta(hours=1)
     # EventObject expects naive wall-clock times plus an IANA tz string.
     # Derive the event's zone from the start datetime's own tzinfo (the
     # session tz may differ — e.g. a UTC server — and would shift the event),
@@ -207,14 +200,26 @@ def add_event(
     # end's wall-clock time with start's zone and save the wrong instant.
     # A fixed-offset start (no IANA key) is not a valid EventObject zone, so
     # fall back to the session timezone and save that instead.
+    # Convert into the event zone BEFORE normalizing an all-day start to
+    # midnight: zeroing first would shift a fixed-offset or UTC start off
+    # midnight once converted (00:00+02:00 becomes 17:00 of the previous
+    # day in EST).
     start_tz = start.tzinfo or tz
     if getattr(start_tz, "key", None) is None:
         start_tz = tz
+    start = start.astimezone(start_tz)
+    if all_day:
+        start = start.replace(hour=0, minute=0, second=0, microsecond=0)
+        if end is None:
+            end = start + _dt.timedelta(days=1)
+    elif end is None:
+        end = start + _dt.timedelta(hours=1)
+    end = end.astimezone(start_tz)
     ev = _EventWithDescription(
         pguid=guid,
         title=title,
-        start_date=start.astimezone(start_tz).replace(tzinfo=None),
-        end_date=end.astimezone(start_tz).replace(tzinfo=None),
+        start_date=start.replace(tzinfo=None),
+        end_date=end.replace(tzinfo=None),
         tz=str(start_tz.key),
         location=location or "",
         all_day=all_day,
@@ -230,6 +235,7 @@ def add_event(
         "location": location or None,
         "description": description or None,
         "calendar": guid,
+        "calendar_name": calendar,
     }
 
 

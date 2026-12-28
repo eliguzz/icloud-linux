@@ -377,7 +377,7 @@ Ports are bound to `127.0.0.1:8765` and `172.17.0.1:8765` only — never
 `0.0.0.0` — so the server is reachable from the host and the Docker bridge but
 not the LAN. The server refuses to start without a token of at least 32
 characters, and every request without the correct `Authorization: Bearer
-*** header gets `401`. The only unauthenticated endpoint is `GET`/`HEAD
+<Token>` header gets `401`. The only unauthenticated endpoint is `GET`/`HEAD
 /health`, which returns `{"status": "ok"}` and nothing else — the Docker
 `HEALTHCHECK` probes it.
 

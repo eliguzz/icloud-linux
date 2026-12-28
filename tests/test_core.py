@@ -1146,6 +1146,23 @@ class TestSessionCache(unittest.TestCase):
         self.assertEqual(state["n"], 2)
         self.assertEqual(len(calls), 2)  # session was dropped and reconnected
 
+    def test_run_holds_lock_during_call(self):
+        # _run must hold _SESSION_LOCK across fn(session, **kwargs) so
+        # concurrent HTTP requests cannot interleave on one session;
+        # _get_session re-acquires it reentrantly inside that.
+        calls, sess = [], object()
+        p1, p2 = self._patched(calls, sess)
+        seen = {}
+
+        def fn(session, **kw):
+            seen["locked"] = self.ms._SESSION_LOCK.locked()
+            return {"ok": True}
+
+        with p1, p2:
+            out = self.ms._run(fn)
+        self.assertIn('"ok": true', out)
+        self.assertTrue(seen["locked"], "fn ran without the session lock held")
+
 
 _PHONE_EMAIL_CONTACTS = [
     {"contactId": "1", "firstName": "Josh", "lastName": "G",
@@ -1231,6 +1248,39 @@ class TestCalendarNameAndDescription(unittest.TestCase):
         self.assertEqual(out[0]["calendar"], "c1")
         self.assertEqual(out[0]["calendar_name"], "Work")
         self.assertEqual(out[0]["description"], "daily sync")
+
+    @unittest.skipUnless(find_spec("pyicloud"), "requires pyicloud")
+    def test_add_event_all_day_fixed_offset_start_stays_midnight(self):
+        captured = {}
+
+        class FakeCal:
+            def get_calendars(self, as_objs=False):
+                return [{"title": "Work", "guid": "c1"}]
+
+            def add_event(self, ev):
+                captured["ev"] = ev
+
+        class FakeAPI:
+            calendar = FakeCal()
+
+        # 02:00 at a fixed +02:00 offset (no IANA key): the event zone
+        # falls back to the session zone (EST), so the start converts to
+        # Jan 4 19:00 EST before being normalized to midnight. Zeroing
+        # before converting would store 17:00 of the previous day instead.
+        start = _dt.datetime(2027, 1, 5, 2, 0,
+                             tzinfo=_dt.timezone(_dt.timedelta(hours=2)))
+        out = cal.add_event(FakeAPI(), calendar="Work", title="Offsite",
+                            start=start, end=None, location=None, tz=EST,
+                            all_day=True)
+        ev = captured["ev"]
+        self.assertEqual(ev.start_date.hour, 0)
+        self.assertEqual(ev.start_date.minute, 0)
+        self.assertEqual(
+            (ev.start_date.year, ev.start_date.month, ev.start_date.day),
+            (2027, 1, 4),
+        )
+        self.assertEqual(ev.tz, "America/New_York")
+        self.assertEqual(out["calendar_name"], "Work")
 
     @unittest.skipUnless(find_spec("pyicloud"), "requires pyicloud")
     def test_add_event_all_day_and_description(self):
