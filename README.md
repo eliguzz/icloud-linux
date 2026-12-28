@@ -121,7 +121,7 @@ icloud-linux login
 # 2) See today's agenda (events + reminders due today).
 icloud-linux agenda --range today
 
-# 3) Add a reminder due tomorrow at 9am.
+# 3) Add a reminder with a due date.
 icloud-linux add-reminder --list Personal --title "Call the dentist" --due 2027-01-15T09:00:00
 ```
 
@@ -148,8 +148,8 @@ always JSON). Global options precede the subcommand:
 | `--version` | Print the version and exit. |
 
 Named ranges accepted by `--range`: `today`, `tomorrow`, `week`, `month`.
-Dates/times are ISO-8601 (e.g. `2027-01-15` or `2027-01-15T09:00:00`; use a future date); a naive
-value is interpreted in the configured timezone.
+Dates/times are ISO-8601 (e.g. `2027-01-15` or `2027-01-15T09:00:00`; use a
+future date); a naive value is interpreted in the configured timezone.
 
 ### Auth
 
@@ -311,8 +311,9 @@ Or, if installed into a Python environment on PATH:
 Config file locations: Claude Desktop uses
 `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or
 `%AppData%\Claude\claude_desktop_config.json` (Windows). Claude Desktop is also
-available on Linux, installed from Anthropic's apt repository. If `uv` is not on
-the host's PATH, use the absolute path from `which uv`.
+available on Linux (beta, for Ubuntu and Debian), installed from Anthropic's apt
+repository; see the [Linux docs](https://code.claude.com/docs/en/desktop-linux).
+If `uv` is not on the host's PATH, use the absolute path from `which uv`.
 
 > **Secrets in MCP config.** Do not hardcode your Apple password in the config.
 > Either enable `keyring = true` in the config file or run `icloud-linux login`
