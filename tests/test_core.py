@@ -1155,13 +1155,24 @@ class TestSessionCache(unittest.TestCase):
         seen = {}
 
         def fn(session, **kw):
-            seen["locked"] = self.ms._SESSION_LOCK.locked()
+            def probe():
+                acquired = self.ms._SESSION_LOCK.acquire(blocking=False)
+                if acquired:
+                    self.ms._SESSION_LOCK.release()
+                seen["other_thread_acquired"] = acquired
+
+            t = threading.Thread(target=probe)
+            t.start()
+            t.join()
             return {"ok": True}
 
         with p1, p2:
             out = self.ms._run(fn)
         self.assertIn('"ok": true', out)
-        self.assertTrue(seen["locked"], "fn ran without the session lock held")
+        self.assertFalse(
+            seen["other_thread_acquired"],
+            "another thread acquired _SESSION_LOCK while fn was running",
+        )
 
 
 _PHONE_EMAIL_CONTACTS = [
